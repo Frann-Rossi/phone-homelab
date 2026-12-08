@@ -4,7 +4,20 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio, parseSesiones } = require('../pc/util.js');
+const { limpio, parseSesiones, formatCuotas } = require('../pc/util.js');
+
+test('formatCuotas: porcentaje, barra y renovación; sin datos da null', () => {
+  const ahora = Date.now();
+  const t = formatCuotas({ name: 'Claude', plan: 'Team', updatedAt: ahora - 120000,
+    limits: [{ label: '5-hour session', percent: 38, resetsAt: ahora + 90 * 60000 }, { label: 'Weekly', percent: 250 }] }, ahora);
+  assert.match(t, /Claude · Team/);
+  assert.match(t, /5-hour session: 38% usado\n████░░░░░░/);
+  assert.match(t, /en 1 h 30 min/);
+  assert.match(t, /Weekly: 100% usado/);      // se limita a 100
+  assert.match(t, /hace 2 min/);
+  assert.strictEqual(formatCuotas({ limits: [] }, ahora), null);
+  assert.strictEqual(formatCuotas(null, ahora), null);
+});
 
 test('limpio: quita espacios, acentos y símbolos', () => {
   assert.strictEqual(limpio('Libro de Diciembre áé (1)'), 'Libro_de_Diciembre_ae_1');

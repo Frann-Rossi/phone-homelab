@@ -17,4 +17,29 @@ function parseSesiones(texto) {
   return l;
 }
 
-module.exports = { limpio, parseSesiones };
+// Texto de cuotas a partir del JSON que PhoneBox deja en claude-quota.json.
+// `ahora` en ms; el reloj local de la PC decide cómo se muestran las horas.
+function formatCuotas(q, ahora) {
+  if (!q || !Array.isArray(q.limits) || !q.limits.length) return null;
+  const p2 = (n) => String(n).padStart(2, '0');
+  const cuando = (ms) => {
+    const d = new Date(ms), faltan = Math.max(0, Math.round((ms - ahora) / 60000));
+    const h = Math.floor(faltan / 60), m = faltan % 60;
+    const en = h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h ? `${h} h ${m} min` : `${m} min`;
+    return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())} (en ${en})`;
+  };
+  const lineas = [`${q.name || 'IA'}${q.plan ? ' · ' + q.plan : ''}`];
+  for (const l of q.limits) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(l.percent) || 0)));
+    const llenos = Math.round(pct / 10);
+    lineas.push(`\n${l.label}: ${pct}% usado\n${'█'.repeat(llenos)}${'░'.repeat(10 - llenos)}`);
+    if (l.resetsAt) lineas.push(`Se renueva: ${cuando(l.resetsAt)}`);
+  }
+  if (q.updatedAt) {
+    const min = Math.round((ahora - q.updatedAt) / 60000);
+    lineas.push(`\nDato de hace ${min < 1 ? 'menos de 1' : min} min (lo actualiza PhoneBox).`);
+  }
+  return lineas.join('\n');
+}
+
+module.exports = { limpio, parseSesiones, formatCuotas };

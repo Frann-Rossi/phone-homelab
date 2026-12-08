@@ -28,7 +28,7 @@ async function correrBot(updates, esperados, preparar = () => {}) {
     const out = path.join(dir, 'out.jsonl');
     fs.writeFileSync(out, '');
     const hijo = cp.spawn(process.execPath, ['--require', path.join(__dirname, 'fake-telegram.js'), path.join(dir, 'bot.js')],
-      { env: { ...process.env, FAKE_UPDATES: path.join(dir, 'updates.json'), FAKE_OUT: out, APPDATA: path.join(dir, 'sin-appdata') }, stdio: 'ignore' });
+      { env: { ...process.env, FAKE_UPDATES: path.join(dir, 'updates.json'), FAKE_OUT: out, APPDATA: path.join(dir, 'sin-appdata'), CUOTAS_FILE: path.join(dir, 'cuotas.json') }, stdio: 'ignore' });
     const leer = () => fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const inicio = Date.now();
     // +1 por el mensaje de arranque ("PC encendida...")
@@ -83,6 +83,14 @@ test('botones: cancelar, listas vencidas y confirmaciones vencidas', async () =>
 test('/sesiones sin OpenCode instalado avisa en vez de fallar', async () => {
   const r = await correrBot([msg('/sesiones')], 1);
   try { assert.ok(hay(r.textos, 'No pude leer las sesiones de OpenCode')); } finally { limpiarDir(r); }
+});
+
+test('/cuotas: sin archivo avisa; con archivo muestra el porcentaje', async () => {
+  const r = await correrBot([msg('/cuotas')], 1);
+  try { assert.ok(hay(r.textos, 'No pude leer las cuotas')); } finally { limpiarDir(r); }
+  const q = { name: 'Claude', plan: 'Team', limits: [{ label: 'Weekly', percent: 17, resetsAt: Date.now() + 3600000 }], updatedAt: Date.now() };
+  const r2 = await correrBot([msg('/cuotas')], 1, (work) => fs.writeFileSync(path.join(work, '..', 'cuotas.json'), JSON.stringify(q)));
+  try { assert.ok(hay(r2.textos, 'Weekly: 17% usado')); } finally { limpiarDir(r2); }
 });
 
 test('solo responde al dueño', async () => {

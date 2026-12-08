@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText } = require('./office.js');
-const { limpio, parseSesiones } = require('./util.js');
+const { limpio, parseSesiones, formatCuotas } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -378,6 +378,14 @@ async function handleCallback(cq) {
   }
 }
 
+// Cuotas de IA: las calcula PhoneBox y deja el resultado en este archivo (ruta de prueba: CUOTAS_FILE)
+function leerCuotas() {
+  const f = process.env.CUOTAS_FILE || path.join(process.env.LOCALAPPDATA || '', 'PhoneBox', 'claude-quota.json');
+  try {
+    return formatCuotas(JSON.parse(fs.readFileSync(f, 'utf8')), Date.now()) || 'PhoneBox no tiene cuotas cargadas todavía.';
+  } catch (e) { return 'No pude leer las cuotas. ¿Está PhoneBox abierto y con el panel "AI quotas" activo?'; }
+}
+
 async function handle(msg) {
   if (!msg || !msg.from || msg.from.id !== CFG.owner_id) { log('ignorado: usuario', msg && msg.from && msg.from.id); return; }
   const fil = fileOf(msg);
@@ -392,7 +400,7 @@ async function handle(msg) {
         'Solo puedo escribir dentro de ' + CFG.workdir + '; fuera de ahí solo leo.\n\n' +
         '/nuevo - empezar una sesión nueva\n/parar - cancelar lo que esté haciendo\n' +
         '/limpiar [días] - borrar de mi carpeta lo que no se usa hace X días (pide confirmación)\n' +
-        '/sesiones - borrar las sesiones guardadas de OpenCode (pide confirmación)\n/estado - ver el estado\n/modelo - elegir el modelo de una lista (o /modelo proveedor/nombre)');
+        '/sesiones - borrar las sesiones guardadas de OpenCode (pide confirmación)\n/estado - ver el estado\n/cuotas - cuánto llevás gastado de tu plan de IA\n/modelo - elegir el modelo de una lista (o /modelo proveedor/nombre)');
     } else if (cmd === '/limpiar') {
       const dias = arg ? Number(arg) : (CFG.clean_days || 30);
       if (!Number.isInteger(dias) || dias < 0 || dias > 3650) await send('Uso: /limpiar [días]. Ejemplo: /limpiar 30 borra lo que no se modificó hace más de 30 días.');
@@ -405,6 +413,8 @@ async function handle(msg) {
       if (job) { fs.writeFileSync(job.stopFile, '1'); await send('Cancelando…'); } else await send('No hay nada en curso.');
     } else if (cmd === '/estado') {
       await send(`PC encendida.\nOcupado: ${job ? 'sí' : 'no'}\nSesión: ${state.cont ? 'continúa la anterior' : 'nueva en el próximo mensaje'}\nModelo: ${state.model || '(el predeterminado de OpenCode)'}\nCarpeta: ${CFG.workdir}\nTiempo máximo: ${CFG.timeout_sec} s`);
+    } else if (cmd === '/cuotas') {
+      await send(leerCuotas());
     } else if (cmd === '/modelo') {
       if (!arg) await askModel();
       else if (arg === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); }
@@ -447,6 +457,7 @@ async function main() {
       { command: 'limpiar', description: 'Borrar lo que no se usa hace X días' },
       { command: 'sesiones', description: 'Borrar las sesiones guardadas de OpenCode' },
       { command: 'estado', description: 'Estado del bot' },
+      { command: 'cuotas', description: 'Cuota de uso de la IA' },
       { command: 'modelo', description: 'Ver o cambiar el modelo' },
       { command: 'ayuda', description: 'Ayuda' }] });
   } catch (e) { log('setMyCommands error:', e.message); }
