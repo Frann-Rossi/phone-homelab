@@ -118,6 +118,6 @@ MIT. See [LICENSE](LICENSE).
 Automated tests cover the reminder parser, the Wake-on-LAN packet, retries when the network fails, safe file names, the example JSON files and a leaked-token scan. They run on every push with GitHub Actions.
 
 ```
-python -m unittest discover -s tests -v   # phone bot (Linux/Termux)
-node --test tests/pc.test.js               # PC bot
+python -m unittest discover -s tests -v   # phone bot + scripts (Linux, Termux and Windows)
+node --test tests/pc.test.js tests/pc-bot.test.js   # PC bot
 ```

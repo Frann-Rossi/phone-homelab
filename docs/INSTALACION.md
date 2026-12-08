@@ -80,7 +80,7 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
 
 ## 6. Alternativa: una PC vieja como servidor (en vez del celular)
 
-> **⚠ Qué está probado y qué no.** El **bot** corre en Windows y en Linux: se probó en Windows 11 (estado, RAM, disco, ping, instancia única, 27 tests) y los tests
+> **⚠ Qué está probado y qué no.** El **bot** corre en Windows y en Linux: se probó en Windows 11 (estado, RAM, disco, ping, instancia única, 52 tests) y los tests
 > corren en Linux y en Windows con GitHub Actions. **No se probó en hardware real el arranque automático** (el servicio de systemd de Linux ni la tarea programada
 > de Windows) **ni el Wake-on-LAN enviado desde esa otra PC**. Cada persona tiene que probarlo en su equipo.
 

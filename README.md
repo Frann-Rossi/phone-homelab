@@ -109,6 +109,6 @@ MIT. Ver [LICENSE](LICENSE).
 Hay pruebas automáticas (parser de recordatorios, paquete Wake-on-LAN, reintentos si falla la red, nombres de archivo seguros, JSON de ejemplo y búsqueda de tokens filtrados). Corren en cada push con GitHub Actions.
 
 ```
-python -m unittest discover -s tests -v   # bot del celular (Linux/Termux)
-node --test tests/pc.test.js               # bot de la PC
+python -m unittest discover -s tests -v   # bot del celular + scripts (Linux, Termux y Windows)
+node --test tests/pc.test.js tests/pc-bot.test.js   # bot de la PC
 ```
