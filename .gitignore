@@ -1,0 +1,12 @@
+# Secretos y estado local: NUNCA subir
+token
+webhook_token
+cred.xml
+config.json
+state.json
+*.log
+*.log.old
+bot.lock
+last_start
+*.bak
+__pycache__/

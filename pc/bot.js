@@ -1,0 +1,242 @@
+'use strict';
+// Bot de Telegram que corre en la PC y maneja OpenCode con una cuenta de Windows limitada.
+// Solo responde al dueño. Solo existe mientras la PC está encendida (arranca con Windows).
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const cp = require('child_process');
+
+const DIR = __dirname;
+const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
+const CFG = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8'));
+const STATE_FILE = path.join(DIR, 'state.json');
+const LOG_FILE = path.join(DIR, 'bot.log');
+const WORK_BOT = path.join(CFG.workdir, '.bot');
+const API = `https://api.telegram.org/bot${TOKEN}/`;
+
+function log(...a) {
+  const line = `${new Date().toISOString().replace('T', ' ').slice(0, 19)} ${a.join(' ')}\n`;
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 1e6) fs.renameSync(LOG_FILE, LOG_FILE + '.old');
+    fs.appendFileSync(LOG_FILE, line);
+  } catch {}
+}
+
+let state = { cont: false, model: CFG.model || '' };
+try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
+const saveState = () => fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+
+async function api(method, body) {
+  const r = await fetch(API + method, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {}),
+    signal: AbortSignal.timeout(((body && body.timeout) || 0) * 1000 + 20000),
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(`${method}: ${j.description}`);
+  return j.result;
+}
+
+async function send(text) {
+  text = String(text || '').trim() || '(sin respuesta)';
+  for (let i = 0; i < text.length; i += 3800) {
+    try { await api('sendMessage', { chat_id: CFG.owner_id, text: text.slice(i, i + 3800) }); }
+    catch (e) { log('sendMessage error:', e.message); }
+  }
+}
+
+const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r/g, '');
+
+// ---- ejecución de un pedido en OpenCode (cuenta limitada) ----
+let job = null; // { id, stopFile }
+
+function runJob(prompt) {
+  return new Promise((resolve) => {
+    fs.mkdirSync(WORK_BOT, { recursive: true });
+    const id = Date.now().toString(36);
+    const promptFile = path.join(WORK_BOT, `p-${id}.txt`);
+    const out = path.join(WORK_BOT, `o-${id}.txt`);
+    const stopFile = path.join(WORK_BOT, 'stop');
+    fs.writeFileSync(promptFile, prompt, 'utf8');
+    job = { id, stopFile };
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DIR, 'run-as-bot.ps1'),
+      '-PromptFile', promptFile, '-Cont', state.cont ? '1' : '0', '-Model', state.model || '-',
+      '-Timeout', String(CFG.timeout_sec), '-Out', out, '-StopFile', stopFile];
+    const ps = CFG.pwsh;
+    const child = cp.spawn(ps, args, { windowsHide: true, stdio: 'ignore' });
+    child.on('exit', () => {
+      let texto = '', err = '', status = '';
+      const rd = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+      texto = stripAnsi(rd(out)).trim();
+      err = stripAnsi(rd(out + '.err')).trim();
+      status = rd(out + '.status').trim();
+      for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile]) { try { fs.unlinkSync(f); } catch {} }
+      job = null;
+      resolve({ texto, err, status });
+    });
+  });
+}
+
+async function handleMessage(text) {
+  if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
+  const typing = setInterval(() => api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {}), 4000);
+  api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {});
+  log('pedido:', text.length, 'caracteres');
+  const t0 = Date.now();
+  const { texto, err, status } = await runJob(text);
+  clearInterval(typing);
+  const seg = Math.round((Date.now() - t0) / 1000);
+  log('listo:', status || '-', seg + 's', 'salida', texto.length);
+  if (status === 'cancelado') { await send('Cancelado.'); return; }
+  if (status === 'tiempo') { await send(`Se pasó del tiempo límite (${CFG.timeout_sec} s) y lo corté.${texto ? '\n\nLo que alcanzó a responder:\n' + texto : ''}`); return; }
+  if (texto) { state.cont = true; saveState(); await send(texto); return; }
+  await send('OpenCode no devolvió respuesta.' + (err ? '\n\n' + err.slice(-1500) : ''));
+}
+
+// ---- limpieza de la carpeta de trabajo ----
+const CLEAN_SKIP = new Set(['.bot']);
+const inWork = (p) => { const r = path.resolve(p), w = path.resolve(CFG.workdir); return r.startsWith(w + path.sep); };
+
+function walk(p, fn, depth = 0) { // no sigue enlaces ni uniones (junctions)
+  let st;
+  try { st = fs.lstatSync(p); } catch { return; }
+  fn(st);
+  if (st.isDirectory() && !st.isSymbolicLink() && depth < 25) {
+    let names = [];
+    try { names = fs.readdirSync(p); } catch {}
+    for (const n of names) walk(path.join(p, n), fn, depth + 1);
+  }
+}
+
+function cleanCandidates(days) {
+  const limit = Date.now() - days * 864e5;
+  const out = [];
+  for (const n of fs.readdirSync(CFG.workdir)) {
+    if (CLEAN_SKIP.has(n)) continue;
+    const p = path.join(CFG.workdir, n);
+    if (!inWork(p)) continue;
+    let newest = 0, size = 0, dir = false;
+    try { dir = fs.lstatSync(p).isDirectory(); } catch { continue; }
+    walk(p, (st) => { newest = Math.max(newest, st.mtimeMs); if (st.isFile()) size += st.size; });
+    if (newest < limit) out.push({ name: n, path: p, newest, size, dir });
+  }
+  return out.sort((a, b) => a.newest - b.newest);
+}
+
+const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+const fmtAge = (ms) => Math.floor((Date.now() - ms) / 864e5) + ' días';
+
+async function askClean(days) {
+  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  const c = cleanCandidates(days);
+  if (!c.length) { await send(`No hay nada sin usar hace más de ${days} días en ${CFG.workdir}.`); return; }
+  const total = c.reduce((s, x) => s + x.size, 0);
+  const lista = c.slice(0, 15).map((x) => `• ${x.dir ? '📁' : '📄'} ${x.name} (${fmtSize(x.size)}, sin cambios hace ${fmtAge(x.newest)})`).join('\n');
+  await api('sendMessage', { chat_id: CFG.owner_id,
+    text: `Se borrarían ${c.length} elemento(s), ${fmtSize(total)}, sin modificar hace más de ${days} días:\n\n${lista}${c.length > 15 ? `\n… y ${c.length - 15} más` : ''}\n\nSolo se toca ${CFG.workdir}. ¿Los borro?`,
+    reply_markup: { inline_keyboard: [[
+      { text: 'Sí, borrar', callback_data: `lim:${days}:${Math.floor(Date.now() / 1000)}` },
+      { text: 'No', callback_data: 'no' }]] } });
+}
+
+async function handleCallback(cq) {
+  if (!cq || !cq.from || cq.from.id !== CFG.owner_id) return;
+  api('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
+  const m = cq.message;
+  if (m) api('editMessageReplyMarkup', { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  const d = String(cq.data || '');
+  if (d === 'no') { await send('Cancelado, no borré nada.'); return; }
+  const mm = /^lim:(\d{1,4}):(\d+)$/.exec(d);
+  if (!mm) return;
+  if (Date.now() / 1000 - Number(mm[2]) > 600) { await send('Esa confirmación venció. Mandá /limpiar de nuevo.'); return; }
+  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  const c = cleanCandidates(Number(mm[1]));
+  let ok = 0, fail = 0, freed = 0;
+  for (const x of c) {
+    if (!inWork(x.path)) { fail++; continue; }
+    try { fs.rmSync(x.path, { recursive: true, force: true, maxRetries: 2 }); ok++; freed += x.size; }
+    catch (e) { fail++; log('limpiar error:', x.name, e.message); }
+  }
+  log('limpiar:', ok, 'borrados', fail, 'fallos', fmtSize(freed));
+  await send(`Listo: borré ${ok} elemento(s) y liberé ${fmtSize(freed)}.${fail ? `\nNo pude borrar ${fail} (quedaron en su lugar).` : ''}`);
+}
+
+async function handle(msg) {
+  if (!msg || !msg.from || msg.from.id !== CFG.owner_id) { log('ignorado: usuario', msg && msg.from && msg.from.id); return; }
+  const text = (msg.text || '').trim();
+  if (!text) return;
+  if (text.startsWith('/')) {
+    const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
+    const arg = text.split(/\s+/).slice(1).join(' ');
+    if (cmd === '/start' || cmd === '/ayuda' || cmd === '/help') {
+      await send('Escribime un pedido y lo resuelvo con OpenCode en la PC.\n\n' +
+        'Solo puedo escribir dentro de ' + CFG.workdir + '; fuera de ahí solo leo.\n\n' +
+        '/nuevo - empezar una sesión nueva\n/parar - cancelar lo que esté haciendo\n' +
+        '/limpiar [días] - borrar de mi carpeta lo que no se usa hace X días (pide confirmación)\n' +
+        '/estado - ver el estado\n/modelo - ver o cambiar el modelo (ej: /modelo opencode/big-pickle)');
+    } else if (cmd === '/limpiar') {
+      const dias = arg ? Number(arg) : (CFG.clean_days || 30);
+      if (!Number.isInteger(dias) || dias < 0 || dias > 3650) await send('Uso: /limpiar [días]. Ejemplo: /limpiar 30 borra lo que no se modificó hace más de 30 días.');
+      else await askClean(dias);
+    } else if (cmd === '/nuevo') {
+      state.cont = false; saveState(); await send('Listo, la próxima respuesta empieza una sesión nueva.');
+    } else if (cmd === '/parar') {
+      if (job) { fs.writeFileSync(job.stopFile, '1'); await send('Cancelando…'); } else await send('No hay nada en curso.');
+    } else if (cmd === '/estado') {
+      await send(`PC encendida.\nOcupado: ${job ? 'sí' : 'no'}\nSesión: ${state.cont ? 'continúa la anterior' : 'nueva en el próximo mensaje'}\nModelo: ${state.model || '(el predeterminado de OpenCode)'}\nCarpeta: ${CFG.workdir}\nTiempo máximo: ${CFG.timeout_sec} s`);
+    } else if (cmd === '/modelo') {
+      if (!arg) await send(`Modelo actual: ${state.model || '(predeterminado)'}\nPara cambiarlo: /modelo proveedor/nombre\nPara volver al predeterminado: /modelo -`);
+      else if (arg === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); }
+      else if (/^[\w.\-]+\/[\w.\-#:]+$/.test(arg)) { state.model = arg; state.cont = false; saveState(); await send(`Modelo: ${arg}\nLa próxima respuesta empieza una sesión nueva.`); }
+      else await send('Formato inválido. Ejemplo: /modelo opencode/big-pickle');
+    } else await send('No entiendo ese comando. Usá /ayuda.');
+    return;
+  }
+  await handleMessage(text);
+}
+
+async function main() {
+  // una sola instancia
+  await new Promise((res, rej) => {
+    const s = net.createServer().once('error', rej).listen(CFG.lock_port, '127.0.0.1', () => res());
+    s.unref && 0; global.__lock = s;
+  }).catch(() => { log('ya hay otra instancia, salgo'); process.exit(0); });
+
+  if (process.argv.includes('--test')) {
+    const i = process.argv.indexOf('--test');
+    const r = await runJob(process.argv.slice(i + 1).join(' ') || 'Decime hola en una línea.');
+    console.log(JSON.stringify(r, null, 2));
+    process.exit(0);
+  }
+
+  log('bot iniciado');
+  try {
+    await api('setMyCommands', { commands: [
+      { command: 'nuevo', description: 'Empezar una sesión nueva' },
+      { command: 'parar', description: 'Cancelar lo que esté haciendo' },
+      { command: 'limpiar', description: 'Borrar lo que no se usa hace X días' },
+      { command: 'estado', description: 'Estado del bot' },
+      { command: 'modelo', description: 'Ver o cambiar el modelo' },
+      { command: 'ayuda', description: 'Ayuda' }] });
+  } catch (e) { log('setMyCommands error:', e.message); }
+  send('PC encendida. Escribime un pedido para OpenCode.').catch(() => {});
+
+  let offset = 0;
+  for (;;) {
+    try {
+      const ups = await api('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] });
+      for (const u of ups) {
+        offset = u.update_id + 1;
+        if (u.callback_query) handleCallback(u.callback_query).catch((e) => log('callback error:', e.message));
+        else handle(u.message).catch((e) => log('handle error:', e.message));
+      }
+    } catch (e) {
+      log('poll error:', e.message);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+main();
+
+

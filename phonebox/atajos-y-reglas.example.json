@@ -1,0 +1,102 @@
+{
+  "shortcuts": [
+    {
+      "id": "bot-apagar",
+      "label": "Apagar PC (bot)",
+      "icon": "🔴",
+      "color": "#ef4444",
+      "cmd": "shutdown.exe",
+      "args": "/s /t 60 /c \"Apagado remoto desde Telegram. Para cancelar: /cancelar\""
+    },
+    {
+      "id": "bot-suspender",
+      "label": "Suspender PC (bot)",
+      "icon": "💤",
+      "color": "#6366f1",
+      "cmd": "powershell.exe",
+      "args": "-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)\""
+    },
+    {
+      "id": "bot-cancelar",
+      "label": "Cancelar apagado",
+      "icon": "🛑",
+      "color": "#f59e0b",
+      "cmd": "shutdown.exe",
+      "args": "/a"
+    },
+    {
+      "id": "bot-ram",
+      "label": "Limpiar RAM",
+      "icon": "🧹",
+      "color": "#22c55e",
+      "cmd": "schtasks.exe",
+      "args": "/run /tn \"PhoneBox-LimpiarRAM\""
+    },
+    {
+      "id": "audio-toggle",
+      "label": "Auriculares / Parlantes",
+      "icon": "🎧",
+      "color": "#8b5cf6",
+      "cmd": "powershell.exe",
+      "args": "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"C:\\Users\\<TU_USUARIO>\\tools\\audio\\toggle-audio.ps1\""
+    }
+  ],
+  "rules": [
+    {
+      "id": "bot-apagar",
+      "name": "Telegram: apagar",
+      "enabled": true,
+      "when": "push",
+      "match": "bot_apagar",
+      "then": "shortcut",
+      "shortcut": "bot-apagar",
+      "priority": 5,
+      "forSec": 0,
+      "cooldownMin": 0
+    },
+    {
+      "id": "bot-suspender",
+      "name": "Telegram: suspender",
+      "enabled": true,
+      "when": "push",
+      "match": "bot_suspender",
+      "then": "shortcut",
+      "shortcut": "bot-suspender",
+      "priority": 5,
+      "forSec": 0,
+      "cooldownMin": 0
+    },
+    {
+      "id": "bot-cancelar",
+      "name": "Telegram: cancelar",
+      "enabled": true,
+      "when": "push",
+      "match": "bot_cancelar",
+      "then": "shortcut",
+      "shortcut": "bot-cancelar",
+      "priority": 5,
+      "forSec": 0,
+      "cooldownMin": 0
+    },
+    {
+      "id": "bot-ram",
+      "name": "Telegram: limpiar RAM",
+      "enabled": true,
+      "when": "push",
+      "match": "bot_ram",
+      "then": "shortcut",
+      "shortcut": "bot-ram",
+      "priority": 5,
+      "forSec": 0,
+      "cooldownMin": 0
+    }
+  ],
+  "widget_shortcuts_nota": "En el widget \"shortcuts\" de la pagina del panel usar options.ids con los atajos que SI quieres ver; los bot-* se dejan fuera para ocultarlos del panel pero siguen funcionando para las reglas.",
+  "settings_sonido": {
+    "finishSound": true,
+    "approvalSound": true,
+    "finishTone": "rising",
+    "approvalTone": "beeps",
+    "finishSoundVolume": 100
+  }
+}

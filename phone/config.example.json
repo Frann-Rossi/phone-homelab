@@ -1,0 +1,12 @@
+{
+  "owner_id": 123456789,
+  "pc_mac": "AA:BB:CC:DD:EE:FF",
+  "pc_ip": "192.168.0.X",
+  "pc_check_port": 8766,
+  "broadcast": ["192.168.0.255", "255.255.255.255"],
+  "notify_pc_state": true,
+  "disk_alert_free_pct": 10,
+  "mem_alert_avail_pct": 8,
+  "pc_webhook_port": 8766,
+  "pc_cert_sha256": "huella SHA-256 del certificado autofirmado de PhoneBox (ver docs/SETUP.md)"
+}
