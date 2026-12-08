@@ -228,6 +228,32 @@ async function askModel() {
     reply_markup: { inline_keyboard: rows } });
 }
 
+// ---- sesiones de OpenCode creadas por este bot (viven en la carpeta de trabajo); /sesiones las lista y permite borrarlas ----
+const OC_EXE = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe');
+const mismoDir = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(String(b)).toLowerCase();
+const ocRun = (args) => new Promise((resolve) => {
+  cp.execFile(OC_EXE, args, { cwd: CFG.workdir, timeout: 30000, windowsHide: true }, (err, out) => resolve(err ? null : String(out)));
+});
+async function botSessions() {
+  const out = await ocRun(['session', 'list', '--format', 'json']);
+  if (out === null) return null;
+  try {
+    // solo las de la carpeta de trabajo del bot: nunca las sesiones del dueño en otras carpetas
+    return JSON.parse(out).filter((s) => s && /^ses_\w+$/.test(s.id) && mismoDir(s.directory, CFG.workdir));
+  } catch { return null; }
+}
+async function askSessions() {
+  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  const l = await botSessions();
+  if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+  if (!l.length) { await send('No hay sesiones guardadas del bot. No hay nada que borrar.'); return; }
+  const ts = Math.floor(Date.now() / 1000);
+  await api('sendMessage', { chat_id: CFG.owner_id,
+    text: `Hay ${l.length} sesión(es) de OpenCode creadas por este bot (carpeta ${CFG.workdir}).\n` +
+      'Borrarlas elimina el historial de esas conversaciones y no se puede deshacer. No toca tus archivos ni tus sesiones de la PC en otras carpetas.',
+    reply_markup: { inline_keyboard: [[{ text: `Borrar las ${l.length}`, callback_data: `ses:${ts}` }, { text: 'No', callback_data: 'no' }]] } });
+}
+
 async function handleCallback(cq) {
   if (!cq || !cq.from || cq.from.id !== CFG.owner_id) return;
   api('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
@@ -243,6 +269,19 @@ async function handleCallback(cq) {
     if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
     state.model = elegido; state.cont = false; saveState();
     await send(`Modelo: ${elegido}\nLa próxima respuesta empieza una sesión nueva.`);
+    return;
+  }
+  const ms = /^ses:(\d+)$/.exec(d);
+  if (ms) {
+    if (Date.now() / 1000 - Number(ms[1]) > 600) { await send('Esa confirmación venció. Mandá /sesiones de nuevo.'); return; }
+    if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+    const l = await botSessions();
+    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    let ok = 0, fail = 0;
+    for (const x of l) { if (await ocRun(['session', 'delete', x.id]) !== null) ok++; else fail++; }
+    state.cont = false; saveState();
+    log('sesiones:', ok, 'borradas', fail, 'fallos');
+    await send(`Listo: borré ${ok} sesión(es).${fail ? `\nNo pude borrar ${fail}.` : ''}\nLa próxima respuesta empieza una sesión nueva.`);
     return;
   }
   const mm = /^lim:(\d{1,4}):(\d+)$/.exec(d);
@@ -274,11 +313,13 @@ async function handle(msg) {
         'Solo puedo escribir dentro de ' + CFG.workdir + '; fuera de ahí solo leo.\n\n' +
         '/nuevo - empezar una sesión nueva\n/parar - cancelar lo que esté haciendo\n' +
         '/limpiar [días] - borrar de mi carpeta lo que no se usa hace X días (pide confirmación)\n' +
-        '/estado - ver el estado\n/modelo - elegir el modelo de una lista (o /modelo proveedor/nombre)');
+        '/sesiones - borrar las sesiones guardadas de OpenCode (pide confirmación)\n/estado - ver el estado\n/modelo - elegir el modelo de una lista (o /modelo proveedor/nombre)');
     } else if (cmd === '/limpiar') {
       const dias = arg ? Number(arg) : (CFG.clean_days || 30);
       if (!Number.isInteger(dias) || dias < 0 || dias > 3650) await send('Uso: /limpiar [días]. Ejemplo: /limpiar 30 borra lo que no se modificó hace más de 30 días.');
       else await askClean(dias);
+    } else if (cmd === '/sesiones') {
+      await askSessions();
     } else if (cmd === '/nuevo') {
       state.cont = false; saveState(); await send('Listo, la próxima respuesta empieza una sesión nueva.');
     } else if (cmd === '/parar') {
@@ -325,6 +366,7 @@ async function main() {
       { command: 'nuevo', description: 'Empezar una sesión nueva' },
       { command: 'parar', description: 'Cancelar lo que esté haciendo' },
       { command: 'limpiar', description: 'Borrar lo que no se usa hace X días' },
+      { command: 'sesiones', description: 'Borrar las sesiones guardadas de OpenCode' },
       { command: 'estado', description: 'Estado del bot' },
       { command: 'modelo', description: 'Ver o cambiar el modelo' },
       { command: 'ayuda', description: 'Ayuda' }] });
