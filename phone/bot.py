@@ -702,51 +702,70 @@ def cmd_olvidar(arg):
     send("Borrado el recordatorio #%s." % arg)
 
 
+def _marcar_previo_enviado(r):
+    with REM_LOCK:
+        items = rem_load()
+        for x in items:
+            if x["id"] == r["id"] and x["ts"] == r["ts"]:
+                x["pre_sent"] = True
+        rem_save(items)
+
+
+def _enviar_previos(now):
+    """Aviso previo ("falta poco"): una sola vez por recordatorio."""
+    with REM_LOCK:
+        previos = [dict(r) for r in rem_load()
+                   if r.get("pre") and not r.get("pre_sent") and r["ts"] - r["pre"] * 60 <= now < r["ts"]]
+    for r in previos:
+        try:
+            api("sendMessage", chat_id=OWNER, text="Falta poco (%s): %s\n(Es para %s)" % (fmt_dur(r["ts"] - now), r["text"], rem_when(r["ts"])))
+        except Exception as e:
+            log("aviso previo #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
+            continue
+        _marcar_previo_enviado(r)
+        log("aviso previo #%s enviado" % r["id"])
+
+
+def _reprogramar_o_borrar(r):
+    """Recien despues de avisar: el diario pasa al proximo dia, el resto se borra."""
+    with REM_LOCK:
+        items = rem_load()
+        for x in list(items):
+            if x["id"] != r["id"]:
+                continue
+            if x.get("repeat") == "daily":
+                dt = datetime.datetime.fromtimestamp(x["ts"])
+                while dt.timestamp() <= time.time():
+                    dt += datetime.timedelta(days=1)
+                x["ts"] = dt.timestamp()
+                x["pre_sent"] = False            # el aviso previo vuelve a valer para el dia siguiente
+            else:
+                items.remove(x)
+        rem_save(items)
+
+
+def _enviar_vencidos(now):
+    with REM_LOCK:
+        vencidos = [dict(r) for r in rem_load() if r["ts"] <= now]
+    for r in vencidos:
+        msg = "Recordatorio: %s" % r["text"]
+        if now - r["ts"] > 300:
+            msg += "\n(Era para %s; el bot estaba apagado o sin red.)" % rem_when(r["ts"])
+        try:
+            api("sendMessage", chat_id=OWNER, text=msg)
+        except Exception as e:
+            log("recordatorio #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
+            continue
+        _reprogramar_o_borrar(r)
+        log("recordatorio #%s enviado" % r["id"])
+
+
 def reminders_loop():
     while True:
         try:
             now = time.time()
-            with REM_LOCK:
-                previos = [dict(r) for r in rem_load()
-                           if r.get("pre") and not r.get("pre_sent") and r["ts"] - r["pre"] * 60 <= now < r["ts"]]
-            for r in previos:                  # aviso previo ("falta poco"): una sola vez por recordatorio
-                try:
-                    api("sendMessage", chat_id=OWNER, text="Falta poco (%s): %s\n(Es para %s)" % (fmt_dur(r["ts"] - now), r["text"], rem_when(r["ts"])))
-                except Exception as e:
-                    log("aviso previo #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
-                    continue
-                with REM_LOCK:
-                    items = rem_load()
-                    for x in items:
-                        if x["id"] == r["id"] and x["ts"] == r["ts"]:
-                            x["pre_sent"] = True
-                    rem_save(items)
-                log("aviso previo #%s enviado" % r["id"])
-            with REM_LOCK:
-                vencidos = [dict(r) for r in rem_load() if r["ts"] <= now]
-            for r in vencidos:
-                msg = "Recordatorio: %s" % r["text"]
-                if now - r["ts"] > 300:
-                    msg += "\n(Era para %s; el bot estaba apagado o sin red.)" % rem_when(r["ts"])
-                try:
-                    api("sendMessage", chat_id=OWNER, text=msg)
-                except Exception as e:
-                    log("recordatorio #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
-                    continue
-                with REM_LOCK:                 # recien ahora se borra o se reprograma
-                    items = rem_load()
-                    for x in list(items):
-                        if x["id"] == r["id"]:
-                            if x.get("repeat") == "daily":
-                                dt = datetime.datetime.fromtimestamp(x["ts"])
-                                while dt.timestamp() <= time.time():
-                                    dt += datetime.timedelta(days=1)
-                                x["ts"] = dt.timestamp()
-                                x["pre_sent"] = False            # el aviso previo vuelve a valer para el dia siguiente
-                            else:
-                                items.remove(x)
-                    rem_save(items)
-                log("recordatorio #%s enviado" % r["id"])
+            _enviar_previos(now)
+            _enviar_vencidos(now)
         except Exception as e:
             log("reminders_loop error:", e)
         time.sleep(15)
