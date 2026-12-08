@@ -31,7 +31,7 @@ flowchart LR
 
 | Pieza | Dónde corre | Qué hace |
 |---|---|---|
-| `phone/bot.py` | celular (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram /recordar /recordatorios /olvidar`, alertas de disco/RAM/batería, aviso cuando la PC cambia de estado, recordatorios (`/recordar 17:30 llamar`, sin gastar tokens) |
+| `phone/bot.py` | celular (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram /recordar /recordatorios /olvidar`, alertas de disco/RAM/batería, aviso cuando la PC cambia de estado, recordatorios (`/recordar 17:30 llamar`, o en lenguaje normal: *"recordame el 11/12 a las 10 am inscripciones de finales"*; sin modelo de IA, sin gastar tokens) |
 | `phone/run.sh`, `start-services.sh` | celular | vigilante que mantiene `sshd` y el bot vivos; arranque con Termux:Boot |
 | `server-linux/`, `server-windows/` | PC vieja (Linux o Windows) | alternativa al celular, sin instalar otro sistema: `install.sh` (systemd) o `install.ps1` (tarea programada). El bot está probado en ambos; **el arranque automático no** (ver [sección 6](docs/INSTALACION.md)) |
 | `phonebox/` | PC (agente PhoneBox) | atajos y reglas que reciben las órdenes del bot por webhook |

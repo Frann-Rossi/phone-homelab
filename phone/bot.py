@@ -391,6 +391,119 @@ def parse_remind(arg, now=None):
     raise ValueError("No entendi la hora.\n\n" + REM_USO)
 
 
+_ACC = str.maketrans("áéíóúüñÁÉÍÓÚÜÑ", "aeiouunAEIOUUN")      # 1 caracter -> 1 caracter: las posiciones coinciden con el texto original
+_DIAS_SEM = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+_ARRIBA = {"hace", "haceme", "hacer", "hacerme", "hazme", "crea", "creame", "crear", "arma", "armame", "armar", "programa", "programame",
+           "agrega", "agregame", "agregar", "pone", "poneme", "poner", "quiero", "quisiera", "necesito", "podes", "puedes", "por", "favor",
+           "un", "una", "que", "de", "del", "al", "para", "a", "me", "te", "nuevo", "nueva", "y", "si", "el", "la"}
+_ABAJO = {"para", "de", "a", "el", "la", "que", "y", "en", "por", "me", "te"}
+
+
+def natural_remind(text, now=None):
+    """Convierte una frase normal ("hace un recordatorio para 11/12 a las 10 am para inscripciones") en el formato de /recordar.
+    Devuelve None si el mensaje no pide un recordatorio; lanza ValueError si lo pide pero falta la hora o el motivo.
+    Sin modelo de IA: son reglas de texto (fecha, hora, "en 2 horas", dias de la semana, "todos los dias")."""
+    now = time.time() if now is None else now
+    nowdt = datetime.datetime.fromtimestamp(now)
+    st = {"o": " ".join(text.split())}
+    st["n"] = st["o"].translate(_ACC).lower()
+
+    def take(pat):
+        m = re.search(pat, st["n"])
+        if m:
+            st["o"] = st["o"][:m.start()] + " " + st["o"][m.end():]
+            st["n"] = st["n"][:m.start()] + " " + st["n"][m.end():]
+        return m
+
+    if not take(r"\b(?:recordatorios?|recordame|recordarme|recordarnos|recuerdame|recuerdeme|recordar|recuerda|avisame|avisarme|agendame|anotame)\b"):
+        return None
+    uso = "Ejemplo: recordame manana a las 10 am inscripciones de finales"
+    periodo = take(r"\b(?:de|por|en)\s+la\s+(manana|tarde|noche|madrugada)\b")
+    periodo = periodo.group(1) if periodo else ""
+    diario = bool(take(r"\b(?:todos\s+los\s+dias|cada\s+dia|diariamente|diario)\b"))
+
+    rel = take(r"\b(?:en|dentro\s+de)\s+(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\b")
+    mins = None
+    fecha = None            # ("manana",) | ("hoy",) | (dia, mes)
+    h = mi = None
+    if rel:
+        cant = {"un": 1, "una": 1, "media": 0.5}.get(rel.group(1)) or int(rel.group(1))
+        u = rel.group(2)[0]
+        mins = int(cant * (1 if u == "m" else 60 if u == "h" else 1440))
+    else:
+        def dia_mas(n):
+            d = nowdt + datetime.timedelta(days=n)
+            return (d.day, d.month)
+        m = take(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b")
+        if m:
+            fecha = (int(m.group(1)), int(m.group(2)))
+        elif take(r"\bpasado\s+manana\b"):
+            fecha = dia_mas(2)
+        elif take(r"\bmanana\b"):
+            fecha = ("manana",)
+        elif take(r"\bhoy\b"):
+            fecha = ("hoy",)
+        else:
+            m = take(r"\b(?:el\s+|este\s+|proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")
+            if m:
+                falta = (_DIAS_SEM.index(m.group(1)) - nowdt.weekday()) % 7 or 7
+                fecha = dia_mas(falta)
+            else:
+                m = take(r"\bel\s+(\d{1,2})\b(?![:/.\d]|\s*(?:am|pm|hs?)\b)")      # "el 15": dia del mes
+                if m:
+                    d = int(m.group(1))
+                    mes = nowdt.month if d >= nowdt.day else (nowdt.month % 12) + 1
+                    fecha = (d, mes)
+        marca = ""
+        m = take(r"\b(?:a\s+las?\s+|a\s+la\s+)?(\d{1,2})[:.](\d{2})\s*(am|pm|hs?|horas)?\b")
+        if m:
+            h, mi, marca = int(m.group(1)), int(m.group(2)), m.group(3) or ""
+        else:
+            m = take(r"\ba\s+las?\s+(\d{1,2})\s*(am|pm|hs?|horas)?\b") or take(r"\b(\d{1,2})\s*(am|pm)\b")
+            if m:
+                h, mi, marca = int(m.group(1)), 0, m.group(2) or ""
+            elif take(r"\bmediodia\b"):
+                h, mi = 12, 0
+            elif take(r"\bmedianoche\b"):
+                h, mi = 0, 0
+        if h is None:
+            raise ValueError("No entendi a que hora quieres el recordatorio.\n" + uso)
+        if (marca == "pm" or periodo in ("tarde", "noche")) and h < 12:
+            h += 12
+        elif periodo == "noche" and h == 12:
+            h = 0
+        elif marca == "am" and h == 12:
+            h = 0
+
+    toks, ntoks = st["o"].split(), st["n"].split()
+    while toks and ntoks[0].strip(",.:;") in _ARRIBA:
+        toks.pop(0), ntoks.pop(0)
+    while toks and ntoks[-1].strip(",.:;") in _ABAJO:
+        toks.pop(), ntoks.pop()
+    cuerpo = " ".join(toks).strip(" ,.:;-")
+    if not cuerpo:
+        raise ValueError("Que quieres que te recuerde?\n" + uso)
+
+    if mins is not None:
+        canon = "en %dm %s" % (mins, cuerpo)
+    else:
+        hora = "%02d:%02d" % (h, mi)
+        if diario:
+            canon = "todos los dias %s %s" % (hora, cuerpo)
+        elif fecha and fecha[0] == "manana":
+            canon = "manana %s %s" % (hora, cuerpo)
+        elif fecha and fecha[0] == "hoy":
+            if nowdt.replace(hour=min(h, 23), minute=min(mi, 59), second=0, microsecond=0).timestamp() <= now:
+                raise ValueError("Esa hora de hoy ya paso.\n" + uso)
+            canon = "%s %s" % (hora, cuerpo)
+        elif fecha:
+            canon = "%02d/%02d %s %s" % (fecha[0], fecha[1], hora, cuerpo)
+        else:
+            canon = "%s %s" % (hora, cuerpo)
+    parse_remind(canon, now)            # valida (hora o fecha imposibles) antes de devolverlo
+    return canon
+
+
 def cmd_recordar(arg):
     if not arg:
         send(REM_USO)
@@ -487,12 +600,21 @@ def handle(msg):
     text = (msg.get("text") or "").strip()
     if not text:
         return
+    if not text.startswith("/"):        # frase normal: si pide un recordatorio, se crea (sin modelo de IA)
+        try:
+            canon = natural_remind(text)
+        except ValueError as e:
+            send(str(e))
+            return
+        if canon:
+            cmd_recordar(canon)
+            return
     cmd = text.split()[0].split("@")[0].lower()
     if cmd in ("/start", "/ayuda", "/help"):
         send("Comandos:\n/estado - estado de " + EL_SRV + " y de la PC\n/pc - la PC esta prendida?\n"
              "/prender - enciende la PC (Wake-on-LAN)\n/apagar - apaga la PC (60 s, con confirmacion)\n"
              "/suspender - suspende la PC (con confirmacion)\n/cancelar - cancela un apagado en curso\n/ram - libera la memoria en cache de la PC\n"
-             "/recordar - te avisa algo a una hora (ej: /recordar 17:30 llamar)\n/recordatorios - ver los pendientes\n/olvidar N - borrar uno")
+             "/recordar - te avisa algo a una hora (ej: /recordar 17:30 llamar). Tambien podes escribir normal: recordame el 11/12 a las 10 am inscripciones\n/recordatorios - ver los pendientes\n/olvidar N - borrar uno")
     elif cmd == "/estado":
         send(status_text())
     elif cmd == "/pc":

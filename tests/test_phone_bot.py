@@ -103,6 +103,49 @@ class ParseRemind(unittest.TestCase):
                     bot.parse_remind(frase, NOW)
 
 
+class LenguajeNatural(unittest.TestCase):
+    """Frases normales -> formato de /recordar (sin modelo de IA). "Ahora" fijo: martes 8/12/2026 17:16."""
+
+    CASOS = [
+        ("hace un recordatorio para 11/12 a las 10 am para inscripciones de finales", "11/12 10:00 inscripciones de finales"),
+        ("Hacé un recordatorio para el 11/12 a las 10 am para inscripciones de finales", "11/12 10:00 inscripciones de finales"),
+        ("recordame mañana a las 9 pagar la luz", "manana 09:00 pagar la luz"),
+        ("recordame mañana a las 10 de la mañana ir al banco", "manana 10:00 ir al banco"),
+        ("avisame en 2 horas que saque la ropa", "en 120m saque la ropa"),
+        ("avisame dentro de 30 minutos de llamar a Pedro", "en 30m llamar a Pedro"),
+        ("recordame en media hora tomar agua", "en 30m tomar agua"),
+        ("recordame el viernes a las 8 de la noche cena con Ana", "11/12 20:00 cena con Ana"),
+        ("recordame todos los días a las 8 tomar la pastilla", "todos los dias 08:00 tomar la pastilla"),
+        ("recordame llamar a mamá a las 17:30", "17:30 llamar a mamá"),
+        ("recordame que tengo que pagar el alquiler el 15 a las 9 am", "15/12 09:00 tengo que pagar el alquiler"),
+        ("recordame pasado mañana a las 7 pm gimnasio", "10/12 19:00 gimnasio"),
+        ("recordame a las 12 de la noche apagar todo", "00:00 apagar todo"),
+        ("recordame al mediodia comer", "12:00 comer"),
+    ]
+
+    def test_frases_validas(self):
+        for frase, esperado in self.CASOS:
+            with self.subTest(frase):
+                self.assertEqual(bot.natural_remind(frase, NOW), esperado)
+
+    def test_ejemplo_del_usuario_queda_el_viernes_a_las_10(self):
+        canon = bot.natural_remind("hace un recordatorio para 11/12 a las 10 am para inscripciones de finales", NOW)
+        d, txt, rep = cuando(canon)
+        self.assertEqual((d.month, d.day, d.hour, d.minute), (12, 11, 10, 0))
+        self.assertEqual(txt, "inscripciones de finales")
+
+    def test_lo_que_no_es_un_recordatorio_se_ignora(self):
+        self.assertIsNone(bot.natural_remind("hola como estas", NOW))
+        self.assertIsNone(bot.natural_remind("que hora es", NOW))
+
+    def test_faltan_datos_o_son_imposibles(self):
+        for frase in ("recordame algo", "recordame a las 10 pm", "recordame hoy a las 9 am algo",
+                      "recordame el 31/02 a las 10 am algo", "recordame a las 25:00 algo"):
+            with self.subTest(frase):
+                with self.assertRaises(ValueError):
+                    bot.natural_remind(frase, NOW)
+
+
 class Recordatorios(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
