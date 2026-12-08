@@ -71,7 +71,7 @@ function runJob(prompt, mode = 'run', attach = '') {
       texto = stripAnsi(rd(out)).trim();
       err = stripAnsi(rd(out + '.err')).trim();
       status = rd(out + '.status').trim();
-      for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile, ...(attach ? [attach] : [])]) { try { fs.unlinkSync(f); } catch {} }
+      for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile]) { try { fs.unlinkSync(f); } catch {} }
       job = null;
       resolve({ texto, err, status });
     });
@@ -95,13 +95,18 @@ async function handleImage(img, caption) {
     if (!['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
     const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    fs.mkdirSync(WORK_BOT, { recursive: true });
-    file = path.join(WORK_BOT, `img-${Date.now().toString(36)}${ext}`);
+    const dirImg = path.join(CFG.workdir, 'imagenes');   // las imágenes se conservan (no se borran solas; /limpiar las trata como cualquier archivo)
+    fs.mkdirSync(dirImg, { recursive: true });
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    file = path.join(dirImg, `foto-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}${ext}`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
   } catch (e) { log('imagen error:', e.message); await send('No pude descargar la imagen.'); return; }
   log('imagen recibida:', fs.statSync(file).size, 'bytes');
   if (!state.model || /big-pickle/.test(state.model)) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
-  await handleMessage(caption || 'Describí esta imagen.', file);
+  const pedido = (caption || 'Describí esta imagen.') +
+    `\n\n(La imagen original quedó guardada en ${file}. Si el pedido es guardar u organizar contenido, copiá también esa imagen junto al resultado.)`;
+  await handleMessage(pedido, file);
+  await send(`Imagen guardada en ${file}`);
 }
 
 async function handleMessage(text, attach = '') {
