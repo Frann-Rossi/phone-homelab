@@ -78,35 +78,47 @@ function runJob(prompt, mode = 'run', attach = '') {
   });
 }
 
-// ---- imágenes: se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
-function imageOf(msg) {
-  if (msg.photo && msg.photo.length) { const p = msg.photo[msg.photo.length - 1]; return { file_id: p.file_id, size: p.file_size }; }
-  if (msg.document && /^image\//.test(msg.document.mime_type || '')) return { file_id: msg.document.file_id, size: msg.document.file_size };
-  return null;
+// ---- archivos (imágenes y documentos): se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
+const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+const DOC_EXT = ['.pdf', '.txt', '.md', '.csv', '.json', '.xml', '.html', '.log', '.yaml', '.yml', '.ini', '.toml', '.sql', '.py', '.js', '.ts', '.ps1', '.sh'];
+
+function fileOf(msg) {
+  if (msg.photo && msg.photo.length) { const p = msg.photo[msg.photo.length - 1]; return { file_id: p.file_id, size: p.file_size, kind: 'img' }; }
+  const d = msg.document;
+  if (!d) return null;
+  if (/^image\//.test(d.mime_type || '')) return { file_id: d.file_id, size: d.file_size, kind: 'img' };
+  return { file_id: d.file_id, size: d.file_size, kind: 'doc', name: d.file_name || '' };
 }
 
-async function handleImage(img, caption) {
+async function handleFile(f, caption) {
   if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
-  if (img.size && img.size > 10e6) { await send('La imagen es demasiado grande (máximo 10 MB).'); return; }
-  let file;
+  const esImg = f.kind === 'img';
+  if (f.size && f.size > 10e6) { await send('El archivo es demasiado grande (máximo 10 MB).'); return; }
+  let file, ext;
   try {
-    const info = await api('getFile', { file_id: img.file_id });
-    const ext = (path.extname(info.file_path || '') || '.jpg').toLowerCase();
-    if (!['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
+    const info = await api('getFile', { file_id: f.file_id });
+    ext = (path.extname(f.name || '') || path.extname(info.file_path || '') || (esImg ? '.jpg' : '')).toLowerCase();
+    if (esImg && !IMG_EXT.includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
+    if (!esImg && !DOC_EXT.includes(ext)) { await send(`No acepto archivos ${ext || 'sin extensión'}. Acepto: ${DOC_EXT.join(' ')}`); return; }
     const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const dirImg = path.join(CFG.workdir, 'imagenes');   // las imágenes se conservan (no se borran solas; /limpiar las trata como cualquier archivo)
-    fs.mkdirSync(dirImg, { recursive: true });
+    // se conservan (no se borran solas; /limpiar los trata como cualquier archivo)
+    const dir = path.join(CFG.workdir, esImg ? 'imagenes' : 'archivos');
+    fs.mkdirSync(dir, { recursive: true });
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
-    file = path.join(dirImg, `foto-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}${ext}`);
+    const sello = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+    const base = esImg ? 'foto' : (path.basename(f.name || 'archivo', ext).replace(/[^\w.\- ]/g, '_').slice(0, 60) || 'archivo');
+    file = path.join(dir, `${base}-${sello}${ext}`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
-  } catch (e) { log('imagen error:', e.message); await send('No pude descargar la imagen.'); return; }
-  log('imagen recibida:', fs.statSync(file).size, 'bytes');
-  if (!state.model || /big-pickle/.test(state.model)) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
-  const pedido = (caption || 'Describí esta imagen.') +
-    `\n\n(La imagen original quedó guardada en ${file}. Si el pedido es guardar u organizar contenido, copiá también esa imagen junto al resultado.)`;
+  } catch (e) { log('archivo error:', e.message); await send('No pude descargar el archivo.'); return; }
+  log(esImg ? 'imagen' : 'archivo', 'recibido:', ext, fs.statSync(file).size, 'bytes');
+  if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
+  if (ext === '.pdf') await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
+  const que = esImg ? 'La imagen original' : 'El archivo original';
+  const pedido = (caption || (esImg ? 'Describí esta imagen.' : 'Resumí este archivo.')) +
+    `\n\n(${que} quedó guardado en ${file}. Si el pedido es guardar u organizar contenido, copiá también ese archivo junto al resultado.)`;
   await handleMessage(pedido, file);
-  await send(`Imagen guardada en ${file}`);
+  await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}`);
 }
 
 async function handleMessage(text, attach = '') {
@@ -223,9 +235,9 @@ async function handleCallback(cq) {
 
 async function handle(msg) {
   if (!msg || !msg.from || msg.from.id !== CFG.owner_id) { log('ignorado: usuario', msg && msg.from && msg.from.id); return; }
-  const img = imageOf(msg);
+  const fil = fileOf(msg);
   const text = (msg.text || msg.caption || '').trim();
-  if (img) { await handleImage(img, text); return; }
+  if (fil) { await handleFile(fil, text); return; }
   if (!text) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
