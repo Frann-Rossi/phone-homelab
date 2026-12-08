@@ -2,7 +2,7 @@
 # Ejecuta "opencode run", con tiempo limite y cancelacion por archivo.
 param(
   [string]$Work, [string]$Exe, [string]$PromptFile, [string]$Cont, [string]$Model,
-  [int]$Timeout, [string]$Out, [string]$StopFile
+  [int]$Timeout, [string]$Out, [string]$StopFile, [string]$Mode = 'run'
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $Work
@@ -13,14 +13,26 @@ $msg = [IO.File]::ReadAllText($PromptFile, [Text.Encoding]::UTF8)
 $esc = [regex]::Replace($msg, '(\\*)"', '$1$1\"')
 $esc = [regex]::Replace($esc, '(\\+)$', '$1$1')
 
-$a = 'run'
-if ($Cont -eq '1') { $a += ' --continue' }
-if ($Model -and $Model -ne '-') { $a += ' --model ' + $Model }
-$a += ' --auto "' + $esc + '"'
+if ($Mode -eq 'models') {
+  $a = 'models'          # solo lista los modelos disponibles para esta cuenta
+} else {
+  $a = 'run'
+  if ($Cont -eq '1') { $a += ' --continue' }
+  if ($Model -and $Model -ne 'default' -and $Model -ne '-') { $a += ' --model ' + $Model }
+  $a += ' --auto "' + $esc + '"'
+}
 
 Remove-Item $StopFile -ErrorAction SilentlyContinue
-$p = Start-Process $exe -ArgumentList $a -NoNewWindow -PassThru -WorkingDirectory $Work `
-      -RedirectStandardOutput $Out -RedirectStandardError ($Out + '.err')
+if ($Mode -eq 'models') {
+  # "opencode models" usa un servicio local con puerto fijo; esta cuenta usa el suyo (28895) y lo para al terminar
+  $q = '"'
+  $cmdline = '/c "' + $q + $exe + $q + ' service set port 28895 >nul 2>&1 & ' + $q + $exe + $q + ' models & ' + $q + $exe + $q + ' service stop >nul 2>&1"'
+  $p = Start-Process "$env:SystemRoot\System32\cmd.exe" -ArgumentList $cmdline -NoNewWindow -PassThru -WorkingDirectory $Work `
+        -RedirectStandardOutput $Out -RedirectStandardError ($Out + '.err')
+} else {
+  $p = Start-Process $exe -ArgumentList $a -NoNewWindow -PassThru -WorkingDirectory $Work `
+        -RedirectStandardOutput $Out -RedirectStandardError ($Out + '.err')
+}
 $t0 = Get-Date
 $motivo = ''
 while (-not $p.HasExited) {

@@ -51,7 +51,7 @@ const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\
 // ---- ejecución de un pedido en OpenCode (cuenta limitada) ----
 let job = null; // { id, stopFile }
 
-function runJob(prompt) {
+function runJob(prompt, mode = 'run') {
   return new Promise((resolve) => {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const id = Date.now().toString(36);
@@ -61,8 +61,8 @@ function runJob(prompt) {
     fs.writeFileSync(promptFile, prompt, 'utf8');
     job = { id, stopFile };
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DIR, 'run-as-bot.ps1'),
-      '-PromptFile', promptFile, '-Cont', state.cont ? '1' : '0', '-Model', state.model || '-',
-      '-Timeout', String(CFG.timeout_sec), '-Out', out, '-StopFile', stopFile];
+      '-PromptFile', promptFile, '-Cont', state.cont ? '1' : '0', '-Model', state.model || 'default',
+      '-Timeout', String(mode === 'models' ? 60 : CFG.timeout_sec), '-Out', out, '-StopFile', stopFile, '-Mode', mode];
     const ps = CFG.pwsh;
     const child = cp.spawn(ps, args, { windowsHide: true, stdio: 'ignore' });
     child.on('exit', () => {
@@ -140,6 +140,24 @@ async function askClean(days) {
       { text: 'No', callback_data: 'no' }]] } });
 }
 
+// ---- elegir modelo con botones (la lista sale de la cuenta limitada, que es la que corre OpenCode) ----
+let modelList = [];
+const MODEL_RE = /^[\w.\-]+\/[\w.\-#:]+$/;
+
+async function askModel() {
+  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  const { texto, status } = await runJob('', 'models');
+  const lista = [...new Set(texto.split('\n').map((s) => s.trim()).filter((s) => MODEL_RE.test(s)))];
+  if (!lista.length) { await send(`No pude obtener la lista de modelos${status === 'tiempo' ? ' (tardó demasiado)' : ''}.\nPodés escribir uno a mano: /modelo proveedor/nombre`); return; }
+  modelList = lista.slice(0, 40);
+  const ts = Math.floor(Date.now() / 1000);
+  const rows = modelList.map((m, i) => [{ text: (m === state.model ? '✅ ' : '') + m, callback_data: `mod:${i}:${ts}` }]);
+  rows.push([{ text: 'Predeterminado de OpenCode', callback_data: `mod:-:${ts}` }]);
+  await api('sendMessage', { chat_id: CFG.owner_id,
+    text: `Modelo actual: ${state.model || '(predeterminado)'}\nElegí uno de los ${modelList.length} disponibles${lista.length > 40 ? ` (de ${lista.length}; para otro: /modelo proveedor/nombre)` : ''}:`,
+    reply_markup: { inline_keyboard: rows } });
+}
+
 async function handleCallback(cq) {
   if (!cq || !cq.from || cq.from.id !== CFG.owner_id) return;
   api('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
@@ -147,6 +165,16 @@ async function handleCallback(cq) {
   if (m) api('editMessageReplyMarkup', { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   const d = String(cq.data || '');
   if (d === 'no') { await send('Cancelado, no borré nada.'); return; }
+  const md = /^mod:(\d{1,2}|-):(\d+)$/.exec(d);
+  if (md) {
+    if (Date.now() / 1000 - Number(md[2]) > 600) { await send('Esa lista venció. Mandá /modelo de nuevo.'); return; }
+    if (md[1] === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); return; }
+    const elegido = modelList[Number(md[1])];
+    if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
+    state.model = elegido; state.cont = false; saveState();
+    await send(`Modelo: ${elegido}\nLa próxima respuesta empieza una sesión nueva.`);
+    return;
+  }
   const mm = /^lim:(\d{1,4}):(\d+)$/.exec(d);
   if (!mm) return;
   if (Date.now() / 1000 - Number(mm[2]) > 600) { await send('Esa confirmación venció. Mandá /limpiar de nuevo.'); return; }
@@ -174,7 +202,7 @@ async function handle(msg) {
         'Solo puedo escribir dentro de ' + CFG.workdir + '; fuera de ahí solo leo.\n\n' +
         '/nuevo - empezar una sesión nueva\n/parar - cancelar lo que esté haciendo\n' +
         '/limpiar [días] - borrar de mi carpeta lo que no se usa hace X días (pide confirmación)\n' +
-        '/estado - ver el estado\n/modelo - ver o cambiar el modelo (ej: /modelo opencode/big-pickle)');
+        '/estado - ver el estado\n/modelo - elegir el modelo de una lista (o /modelo proveedor/nombre)');
     } else if (cmd === '/limpiar') {
       const dias = arg ? Number(arg) : (CFG.clean_days || 30);
       if (!Number.isInteger(dias) || dias < 0 || dias > 3650) await send('Uso: /limpiar [días]. Ejemplo: /limpiar 30 borra lo que no se modificó hace más de 30 días.');
@@ -186,7 +214,7 @@ async function handle(msg) {
     } else if (cmd === '/estado') {
       await send(`PC encendida.\nOcupado: ${job ? 'sí' : 'no'}\nSesión: ${state.cont ? 'continúa la anterior' : 'nueva en el próximo mensaje'}\nModelo: ${state.model || '(el predeterminado de OpenCode)'}\nCarpeta: ${CFG.workdir}\nTiempo máximo: ${CFG.timeout_sec} s`);
     } else if (cmd === '/modelo') {
-      if (!arg) await send(`Modelo actual: ${state.model || '(predeterminado)'}\nPara cambiarlo: /modelo proveedor/nombre\nPara volver al predeterminado: /modelo -`);
+      if (!arg) await askModel();
       else if (arg === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); }
       else if (/^[\w.\-]+\/[\w.\-#:]+$/.test(arg)) { state.model = arg; state.cont = false; saveState(); await send(`Modelo: ${arg}\nLa próxima respuesta empieza una sesión nueva.`); }
       else await send('Formato inválido. Ejemplo: /modelo opencode/big-pickle');
