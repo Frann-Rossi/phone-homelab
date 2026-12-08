@@ -74,6 +74,9 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
 4. Copiar `pc/bot.js`, `pc/office.js`, `pc/util.js`, `pc/run-as-bot.ps1`, `pc/config.example.json` (como `config.json`) a `%USERPROFILE%\tools\pc-opencode-bot\`; guardar el token en `token`.
 5. Probar sin Telegram: `node bot.js --test "Decime hola"`. Luego copiar `pc/iniciar-oculto.vbs` a `shell:startup`.
 6. Probar el aislamiento pidiéndole al agente escribir fuera de su carpeta: tiene que fallar.
+7. (Opcional) **Recordatorios desde este bot:** en el `config.json` del bot de la PC agregá `"reminders_ssh": "<alias SSH del servidor>"` y, si hace falta,
+   `"reminders_cmd": "python ~/phonebot/bot.py"` (la ruta del bot en el servidor). Necesita acceso SSH por clave desde la PC al servidor (sección 1.2).
+   Así "recordame mañana a las 10 pagar la luz" lo crea el bot del servidor y te avisa por Telegram; el modelo no interviene. Detalle de seguridad en `SEGURIDAD.md`.
 
 ## 6. Alternativa: una PC vieja como servidor (en vez del celular)
 

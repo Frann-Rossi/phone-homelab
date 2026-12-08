@@ -121,6 +121,7 @@ class LenguajeNatural(unittest.TestCase):
         ("recordame pasado mañana a las 7 pm gimnasio", "10/12 19:00 gimnasio"),
         ("recordame a las 12 de la noche apagar todo", "00:00 apagar todo"),
         ("recordame al mediodia comer", "12:00 comer"),
+        ("Crea un recordatorio para el viernes 11/12 a las 10 am para inscripción de finales", "11/12 10:00 inscripción de finales"),
     ]
 
     def test_frases_validas(self):
@@ -144,6 +145,53 @@ class LenguajeNatural(unittest.TestCase):
             with self.subTest(frase):
                 with self.assertRaises(ValueError):
                     bot.natural_remind(frase, NOW)
+
+
+class RecordarDesdeAfuera(unittest.TestCase):
+    """`bot.py --recordar`: lo usa el bot de la PC por SSH. Codigos: 0 creado, 2 no se pudo, 3 no era un recordatorio."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        p = mock.patch.object(bot, "REM_FILE", os.path.join(self.dir, "r.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def _corre(self, frase):
+        import io
+        class FakeStdin:
+            buffer = io.BytesIO(frase.encode("utf-8"))
+        salida = io.StringIO()
+        with mock.patch.object(bot.sys, "stdin", FakeStdin), mock.patch("sys.stdout", salida):
+            codigo = bot.recordar_desde_afuera()
+        return codigo, salida.getvalue()
+
+    def test_crea_y_responde(self):
+        codigo, salida = self._corre("recordame en 2 horas sacar la ropa")
+        self.assertEqual(codigo, 0)
+        self.assertIn("Listo (#1)", salida)
+        self.assertEqual([r["text"] for r in bot.rem_load()], ["sacar la ropa"])
+
+    def test_formato_de_comando(self):
+        codigo, _ = self._corre("/recordar en 1h reunion")
+        self.assertEqual(codigo, 0)
+
+    def test_falta_la_hora_es_error_con_explicacion(self):
+        codigo, salida = self._corre("recordame pagar la luz")
+        self.assertEqual(codigo, 2)
+        self.assertIn("No entendi a que hora", salida)
+        self.assertEqual(bot.rem_load(), [])
+
+    def test_preguntas_y_charla_no_son_recordatorios(self):
+        for frase in ("explicame que es un recordatorio", "hola, que tal", "como configuro un recordatorio en android?"):
+            with self.subTest(frase):
+                self.assertEqual(self._corre(frase)[0], 3)
+        self.assertEqual(bot.rem_load(), [])
+
+    def test_no_pierde_recordatorios_si_se_crean_varios(self):
+        for i in range(5):
+            self.assertEqual(self._corre("recordame en %d horas tarea %d" % (i + 1, i))[0], 0)
+        self.assertEqual(len(bot.rem_load()), 5)
 
 
 class Recordatorios(unittest.TestCase):

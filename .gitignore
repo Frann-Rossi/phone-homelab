@@ -11,3 +11,4 @@ last_start
 *.bak
 __pycache__/
 recordatorios.json
+*.lock

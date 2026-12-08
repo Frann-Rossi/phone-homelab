@@ -148,7 +148,29 @@ async function handleFile(f, caption) {
   await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}`);
 }
 
+// ---- recordatorios: no los resuelve el modelo, se los pasa al bot del celular (que los guarda y avisa a la hora) ----
+// Requiere en config.json: "reminders_ssh" (alias SSH del celular) y opcionalmente "reminders_cmd". La frase viaja por stdin, nunca por la línea de comandos.
+const RECORD_RE = /\b(recordame|recordarme|recuerdame|recordatorios?|avisame|agendame)\b/i;
+const sinAcentos = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+async function recordatorioCelular(text) {   // true si lo atendió
+  if (!CFG.reminders_ssh || !RECORD_RE.test(sinAcentos(text))) return false;
+  const r = await new Promise((resolve) => {
+    const winSsh = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe');
+    const child = cp.execFile(fs.existsSync(winSsh) ? winSsh : 'ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', CFG.reminders_ssh, CFG.reminders_cmd || 'python ~/j6bot/bot.py', '--recordar'],
+      { timeout: 20000, windowsHide: true }, (err, out, errout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(out).trim(), err: String(errout).trim() }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(text);
+  });
+  log('recordatorio -> celular: código', r.code);
+  if (r.code === 3) return false;            // el celular dijo que no era un recordatorio: sigue el camino normal
+  if (r.code === 0 || r.code === 2) { await send(r.out || 'Listo.'); return true; }
+  log('recordatorio error:', r.err.slice(0, 200));
+  await send('No pude hablar con el celular para crear el recordatorio (¿está encendido y en la red?). No se creó nada.');
+  return true;
+}
+
 async function handleMessage(text, attach = '') {
+  if (!attach && await recordatorioCelular(text)) return;
   if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
   const typing = setInterval(() => api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {}), 4000);
   api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {});

@@ -5,5 +5,7 @@
   "timeout_sec": 300,
   "lock_port": 47631,
   "pwsh": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-  "clean_days": 30
+  "clean_days": 30,
+  "reminders_ssh": "alias-ssh-del-celular",
+  "reminders_cmd": "python ~/phonebot/bot.py"
 }

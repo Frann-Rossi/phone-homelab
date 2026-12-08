@@ -304,7 +304,43 @@ def handle_callback(cq):
 # /recordar HH:MM texto | en 45m texto | manana HH:MM texto | todos los dias HH:MM texto | DD/MM HH:MM texto
 # Se guardan en recordatorios.json (sobreviven a reinicios). No usan ningun modelo: no gastan tokens.
 REM_FILE = os.path.join(DIR, "recordatorios.json")
-REM_LOCK = threading.Lock()
+class _RemLock:
+    """Candado de recordatorios.json: entre hilos y tambien entre procesos (el modo --recordar corre aparte del bot)."""
+    def __init__(self):
+        self._t = threading.Lock()
+        self._f = None
+
+    def __enter__(self):
+        self._t.acquire()
+        try:
+            self._f = open(REM_FILE + ".lock", "w")
+            if IS_WIN:
+                for _ in range(100):
+                    try:
+                        msvcrt.locking(self._f.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+            else:
+                fcntl.flock(self._f, fcntl.LOCK_EX)
+        except Exception:
+            self._t.release()
+            raise
+
+    def __exit__(self, *a):
+        try:
+            if IS_WIN:
+                msvcrt.locking(self._f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(self._f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            self._f.close()
+            self._t.release()
+
+
+REM_LOCK = _RemLock()
 REM_MAX = 50
 DIAS = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"]
 REM_USO = ("Uso:\n/recordar 17:30 llamar al banco\n/recordar en 45m sacar la ropa\n/recordar en 1h30m reunion\n"
@@ -434,6 +470,7 @@ def natural_remind(text, now=None):
         def dia_mas(n):
             d = nowdt + datetime.timedelta(days=n)
             return (d.day, d.month)
+        sem = take(r"\b(?:el\s+|este\s+|proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")   # "el viernes 11/12": se quita igual
         m = take(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b")
         if m:
             fecha = (int(m.group(1)), int(m.group(2)))
@@ -443,17 +480,15 @@ def natural_remind(text, now=None):
             fecha = ("manana",)
         elif take(r"\bhoy\b"):
             fecha = ("hoy",)
+        elif sem:
+            falta = (_DIAS_SEM.index(sem.group(1)) - nowdt.weekday()) % 7 or 7
+            fecha = dia_mas(falta)
         else:
-            m = take(r"\b(?:el\s+|este\s+|proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")
+            m = take(r"\bel\s+(\d{1,2})\b(?![:/.\d]|\s*(?:am|pm|hs?)\b)")      # "el 15": dia del mes
             if m:
-                falta = (_DIAS_SEM.index(m.group(1)) - nowdt.weekday()) % 7 or 7
-                fecha = dia_mas(falta)
-            else:
-                m = take(r"\bel\s+(\d{1,2})\b(?![:/.\d]|\s*(?:am|pm|hs?)\b)")      # "el 15": dia del mes
-                if m:
-                    d = int(m.group(1))
-                    mes = nowdt.month if d >= nowdt.day else (nowdt.month % 12) + 1
-                    fecha = (d, mes)
+                d = int(m.group(1))
+                mes = nowdt.month if d >= nowdt.day else (nowdt.month % 12) + 1
+                fecha = (d, mes)
         marca = ""
         m = take(r"\b(?:a\s+las?\s+|a\s+la\s+)?(\d{1,2})[:.](\d{2})\s*(am|pm|hs?|horas)?\b")
         if m:
@@ -504,26 +539,51 @@ def natural_remind(text, now=None):
     return canon
 
 
-def cmd_recordar(arg):
+def crear_recordatorio(arg):
+    """Crea un recordatorio a partir del formato de /recordar. Devuelve (creado, mensaje para el usuario)."""
     if not arg:
-        send(REM_USO)
-        return
+        return False, REM_USO
     try:
         ts, texto, rep = parse_remind(arg)
     except ValueError as e:
-        send(str(e))
-        return
+        return False, str(e)
     texto = texto[:300]
     with REM_LOCK:
         items = rem_load()
         if len(items) >= REM_MAX:
-            send("Ya hay %d recordatorios. Borra alguno con /olvidar N." % len(items))
-            return
+            return False, "Ya hay %d recordatorios. Borra alguno con /olvidar N." % len(items)
         nid = max([r["id"] for r in items] + [0]) + 1
         items.append({"id": nid, "ts": ts, "text": texto, "repeat": rep})
         rem_save(items)
     log("recordatorio #%d creado para %s%s" % (nid, rem_when(ts), " (diario)" if rep else ""))
-    send("Listo (#%d): te aviso %s%s:\n%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto))
+    return True, "Listo (#%d): te aviso %s%s:\n%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto)
+
+
+def cmd_recordar(arg):
+    send(crear_recordatorio(arg)[1])
+
+
+def recordar_desde_afuera():
+    """Modo `bot.py --recordar`: lee una frase por stdin y crea el recordatorio (lo usa el bot de la PC por SSH).
+    Imprime el mensaje para el usuario. Codigo de salida: 0 creado, 2 no se pudo (el mensaje explica por que), 3 la frase no pedia un recordatorio."""
+    import contextlib, io
+    frase = sys.stdin.buffer.read().decode("utf-8", "replace").strip()[:1000]
+    if "?" in frase or re.match(r"^\W*(que|como|cual|cuales|cuando|donde|por que|explic|decime|dime|contame)", frase.translate(_ACC).lower()):
+        return 3                                             # es una pregunta: que la responda el modelo
+    try:
+        if frase.lower().startswith("/recordar"):
+            canon = frase[len("/recordar"):].strip()
+        else:
+            canon = natural_remind(frase)
+    except ValueError as e:
+        print(e)
+        return 2
+    if canon is None:
+        return 3
+    with contextlib.redirect_stdout(io.StringIO()):        # el log del bot no debe mezclarse con la respuesta
+        ok, msg = crear_recordatorio(canon)
+    print(msg)
+    return 0 if ok else 2
 
 
 def cmd_recordatorios():
@@ -717,6 +777,8 @@ def main():
         print(status_text())
         print("magic packet bytes:", len(magic_packet(CFG["pc_mac"])))
         return
+    if "--recordar" in sys.argv:
+        sys.exit(recordar_desde_afuera())
     if "--push" in sys.argv:
         key = sys.argv[sys.argv.index("--push") + 1]
         print("push", key, "->", trigger(key))

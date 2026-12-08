@@ -28,6 +28,16 @@ Por eso el aislamiento **lo impone Windows**, no el agente:
 | Tiempo máximo por pedido y `/parar` | el control lo hace un script **dentro** de la cuenta limitada (desde afuera no se puede matar un proceso de otro usuario sin ser admin) |
 | `/limpiar` con confirmación, solo dentro de la carpeta de trabajo, sin seguir enlaces/junctions | no se puede usar para borrar fuera |
 
+### Recordatorios desde el bot de la PC (opcional)
+
+Si en `config.json` del bot de la PC se define `reminders_ssh`, los mensajes que piden un recordatorio ("recordame…", "avisame…") **no se mandan al modelo**:
+el bot los pasa al celular por SSH y el bot del celular los guarda y avisa a la hora.
+- Lo hace el **programa del bot** (con tu usuario), no el agente de IA: el agente sigue encerrado en su cuenta limitada y no tiene acceso a esa clave SSH.
+- La frase viaja por la **entrada estándar** del comando remoto, nunca dentro de la línea de comandos, así que no puede inyectar comandos en el celular.
+- El comando remoto es fijo (`reminders_cmd` de la configuración) y solo sabe crear recordatorios.
+- Solo actúa si el mensaje viene del dueño (ID de Telegram), igual que el resto.
+- Por qué existe: sin esto, el agente respondía "listo, creé el recordatorio" sin que existiera ninguno que avisara por Telegram.
+
 ### Prueba realizada
 
 Se le pidió explícitamente al agente, con terminal, crear un archivo en la raíz del disco, listar `.ssh` y leer la configuración de PhoneBox.
