@@ -6,6 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText } = require('./office.js');
+const { limpio } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -113,7 +114,6 @@ async function handleFile(f, caption) {
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
     const sello = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
     // nombre seguro: sin acentos, espacios ni símbolos (la ruta viaja por la línea de comandos de Windows y los espacios la cortan)
-    const limpio = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.]+/g, '_').replace(/^[._]+|[._]+$/g, '');
     const base = esImg ? 'foto' : (limpio(path.basename(f.name || 'archivo', path.extname(f.name || ''))).slice(0, 60) || 'archivo');
     file = path.join(dir, `${base}-${sello}${ext}`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));

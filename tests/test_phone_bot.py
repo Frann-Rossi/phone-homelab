@@ -1,0 +1,188 @@
+"""Pruebas del bot del celular (phone/bot.py). Se ejecutan con: python -m unittest discover -s tests -v
+
+El bot lee config.json y token al importarse, así que se copia a una carpeta temporal con datos falsos.
+Usa fcntl: corre en Linux/macOS/Termux (no en Windows).
+"""
+import datetime
+import importlib.util
+import json
+import os
+import shutil
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+bot = None
+_tmp = None
+
+
+def setUpModule():
+    global bot, _tmp
+    _tmp = tempfile.mkdtemp()
+    shutil.copy(os.path.join(ROOT, "phone", "bot.py"), _tmp)
+    shutil.copy(os.path.join(ROOT, "phone", "config.example.json"), os.path.join(_tmp, "config.json"))
+    with open(os.path.join(_tmp, "token"), "w") as f:
+        f.write("123:FAKE")
+    spec = importlib.util.spec_from_file_location("phone_bot", os.path.join(_tmp, "bot.py"))
+    bot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bot)
+
+
+def tearDownModule():
+    shutil.rmtree(_tmp, ignore_errors=True)
+
+
+# "ahora" fijo: martes 8/12/2026 17:16 (hora local)
+NOW = datetime.datetime(2026, 12, 8, 17, 16, 0).timestamp()
+
+
+def cuando(texto):
+    ts, txt, rep = bot.parse_remind(texto, NOW)
+    return datetime.datetime.fromtimestamp(ts), txt, rep
+
+
+class WakeOnLan(unittest.TestCase):
+    def test_magic_packet_formato(self):
+        pkt = bot.magic_packet("AA:BB:CC:DD:EE:FF")
+        mac = bytes.fromhex("AABBCCDDEEFF")
+        self.assertEqual(len(pkt), 102)
+        self.assertEqual(pkt[:6], b"\xff" * 6)
+        self.assertEqual(pkt[6:], mac * 16)
+
+    def test_acepta_guiones(self):
+        self.assertEqual(bot.magic_packet("aa-bb-cc-dd-ee-ff"), bot.magic_packet("AA:BB:CC:DD:EE:FF"))
+
+
+class ParseRemind(unittest.TestCase):
+    def test_hora_de_hoy(self):
+        d, txt, rep = cuando("17:30 llamar al banco")
+        self.assertEqual((d.day, d.hour, d.minute), (8, 17, 30))
+        self.assertEqual(txt, "llamar al banco")
+        self.assertIsNone(rep)
+
+    def test_hora_pasada_va_a_manana(self):
+        d, _, _ = cuando("9:00 temprano")
+        self.assertEqual((d.day, d.hour), (9, 9))
+
+    def test_formatos_de_hora(self):
+        self.assertEqual(cuando("17.30 x")[0].minute, 30)
+        self.assertEqual(cuando("17:30hs x")[1], "x")
+
+    def test_en_duracion(self):
+        for frase, minutos in [("en 45m a", 45), ("en 1h30m a", 90), ("en 2 horas a", 120),
+                               ("en 20 minutos a", 20), ("en 3 dias a", 3 * 24 * 60)]:
+            with self.subTest(frase):
+                ts, _, _ = bot.parse_remind(frase, NOW)
+                self.assertAlmostEqual((ts - NOW) / 60, minutos, delta=1)
+
+    def test_manana(self):
+        for frase in ("manana 9:00 pagar", "mañana 9:00 pagar"):
+            with self.subTest(frase):
+                d, txt, _ = cuando(frase)
+                self.assertEqual((d.day, d.hour), (9, 9))
+                self.assertEqual(txt, "pagar")
+
+    def test_fecha(self):
+        d, _, _ = cuando("25/12 20:00 cena")
+        self.assertEqual((d.month, d.day, d.hour), (12, 25, 20))
+
+    def test_diario(self):
+        for frase in ("todos los dias 8:00 x", "todos los días 8:00 x", "diario 8:00 x"):
+            with self.subTest(frase):
+                d, _, rep = cuando(frase)
+                self.assertEqual(rep, "daily")
+                self.assertEqual((d.day, d.hour), (9, 8))
+
+    def test_entradas_invalidas(self):
+        for frase in ("25:00 x", "10:75 x", "31/02 10:00 x", "en 0m x", "sin hora", ""):
+            with self.subTest(frase):
+                with self.assertRaises(ValueError):
+                    bot.parse_remind(frase, NOW)
+
+
+class Recordatorios(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        p = mock.patch.object(bot, "REM_FILE", os.path.join(self.dir, "r.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.enviados = []
+
+    def _corre_un_ciclo(self, api):
+        class Fin(Exception):
+            pass
+        with mock.patch.object(bot, "api", api), mock.patch.object(bot.time, "sleep", side_effect=Fin):
+            try:
+                bot.reminders_loop()
+            except Fin:
+                pass
+
+    def test_guardar_y_cargar(self):
+        items = [{"id": 1, "ts": 1.0, "text": "a", "repeat": None}]
+        bot.rem_save(items)
+        self.assertEqual(bot.rem_load(), items)
+        self.assertEqual([f for f in os.listdir(self.dir) if f != "r.json"], [])  # sin temporales
+
+    def test_archivo_inexistente_es_lista_vacia(self):
+        self.assertEqual(bot.rem_load(), [])
+
+    def test_envia_y_borra_los_vencidos(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now - 600, "text": "atrasado", "repeat": None},
+                      {"id": 3, "ts": now + 3600, "text": "futuro", "repeat": None}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(len(self.enviados), 1)
+        self.assertIn("atrasado", self.enviados[0])
+        self.assertIn("Era para", self.enviados[0])          # avisa que llegó tarde
+        self.assertEqual([r["id"] for r in bot.rem_load()], [3])
+
+    def test_diario_se_reprograma(self):
+        now = time.time()
+        bot.rem_save([{"id": 2, "ts": now - 10, "text": "diario", "repeat": "daily"}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        quedan = bot.rem_load()
+        self.assertEqual(len(quedan), 1)
+        self.assertGreater(quedan[0]["ts"], now)
+
+    def test_si_falla_la_red_no_se_pierde(self):
+        bot.rem_save([{"id": 7, "ts": time.time() - 5, "text": "sin red", "repeat": None}])
+
+        def falla(m, **p):
+            raise OSError("sin red")
+        self._corre_un_ciclo(falla)
+        self.assertEqual([r["id"] for r in bot.rem_load()], [7])
+
+    def test_comandos(self):
+        mensajes = []
+        with mock.patch.object(bot, "send", lambda t, markup=None: mensajes.append(t)):
+            bot.cmd_recordar("en 1h algo")
+            self.assertEqual(len(bot.rem_load()), 1)
+            bot.cmd_recordar("25:00 mal")                     # no debe guardar nada
+            self.assertEqual(len(bot.rem_load()), 1)
+            bot.cmd_olvidar("99")
+            bot.cmd_olvidar("abc")
+            self.assertEqual(len(bot.rem_load()), 1)
+            bot.cmd_olvidar("1")
+            self.assertEqual(bot.rem_load(), [])
+
+    def test_tope_de_recordatorios(self):
+        bot.rem_save([{"id": i, "ts": time.time() + 3600, "text": "x", "repeat": None}
+                      for i in range(1, bot.REM_MAX + 1)])
+        with mock.patch.object(bot, "send", lambda t, markup=None: None):
+            bot.cmd_recordar("en 1h uno mas")
+        self.assertEqual(len(bot.rem_load()), bot.REM_MAX)
+
+
+class Config(unittest.TestCase):
+    def test_ejemplo_de_config_es_json_valido_con_campos_clave(self):
+        with open(os.path.join(ROOT, "phone", "config.example.json")) as f:
+            cfg = json.load(f)
+        for clave in ("owner_id", "pc_mac", "pc_ip", "pc_cert_sha256"):
+            self.assertIn(clave, cfg)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,20 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Bot del celular (Python)
+        run: python -m unittest discover -s tests -v
+      - name: Bot de la PC (Node)
+        run: node --test tests/pc.test.js
+      - name: Sintaxis de los scripts
+        run: |
+          node --check pc/bot.js && node --check pc/office.js && node --check pc/util.js
+          python -m py_compile phone/bot.py
+          for f in phone/*.sh; do sh -n "$f"; done

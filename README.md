@@ -34,7 +34,7 @@ flowchart LR
 | `phone/bot.py` | celular (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram /recordar /recordatorios /olvidar`, alertas de disco/RAM/batería, aviso cuando la PC cambia de estado, recordatorios (`/recordar 17:30 llamar`, sin gastar tokens) |
 | `phone/run.sh`, `start-services.sh` | celular | vigilante que mantiene `sshd` y el bot vivos; arranque con Termux:Boot |
 | `phonebox/` | PC (agente PhoneBox) | atajos y reglas que reciben las órdenes del bot por webhook |
-| `pc/bot.js`, `pc/office.js` | PC | segundo bot: manda pedidos a OpenCode; `/nuevo /parar /estado /modelo /limpiar` (`/modelo` ofrece los modelos disponibles como botones; también acepta imágenes (con un modelo que las vea) y casi cualquier archivo (texto, CSV, JSON, código, Word/Excel/PowerPoint convertidos a texto, PDF…); los guarda en `imagenes/` y `archivos/` (sin texto de pedido solo los guarda, sin gastar tokens)) |
+| `pc/bot.js`, `pc/office.js`, `pc/util.js` | PC | segundo bot: manda pedidos a OpenCode; `/nuevo /parar /estado /modelo /limpiar` (`/modelo` ofrece los modelos disponibles como botones; también acepta imágenes (con un modelo que las vea) y casi cualquier archivo (texto, CSV, JSON, código, Word/Excel/PowerPoint convertidos a texto, PDF…); los guarda en `imagenes/` y `archivos/` (sin texto de pedido solo los guarda, sin gastar tokens)) |
 | `pc/run-as-bot.ps1`, `inner.ps1` | PC | lanzan OpenCode con la cuenta limitada, con tiempo máximo y cancelación |
 | `pc/setup-limited-account.ps1` | PC (admin) | crea la cuenta y los permisos NTFS |
 | `pc/setup-ram-task.ps1` | PC (admin) | tarea elevada que vacía la lista *standby* con RAMMap |
@@ -102,3 +102,12 @@ Nota: `pc/setup-ram-task.ps1` acepta automáticamente los términos de licencia 
 ## Licencia
 
 MIT. Ver [LICENSE](LICENSE).
+
+## Tests
+
+Hay pruebas automáticas (parser de recordatorios, paquete Wake-on-LAN, reintentos si falla la red, nombres de archivo seguros, JSON de ejemplo y búsqueda de tokens filtrados). Corren en cada push con GitHub Actions.
+
+```
+python -m unittest discover -s tests -v   # bot del celular (Linux/Termux)
+node --test tests/pc.test.js               # bot de la PC
+```

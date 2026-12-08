@@ -1,0 +1,44 @@
+'use strict';
+// Pruebas del bot de la PC. Se ejecutan con: node --test tests/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { limpio } = require('../pc/util.js');
+
+test('limpio: quita espacios, acentos y símbolos', () => {
+  assert.strictEqual(limpio('Libro de Diciembre áé (1)'), 'Libro_de_Diciembre_ae_1');
+});
+
+test('limpio: un nombre que empieza con guion ya no parece un parámetro', () => {
+  assert.ok(!limpio('-Algo raro').startsWith('-'));
+});
+
+test('limpio: no deja barras ni puntos al borde (no se puede escapar de la carpeta)', () => {
+  const r = limpio('../../Windows/system32');
+  assert.ok(!r.includes('/') && !r.includes('\\') && !r.startsWith('.'));
+});
+
+test('limpio: nombre vacío o solo símbolos queda vacío', () => {
+  assert.strictEqual(limpio('***'), '');
+});
+
+test('los JSON de ejemplo son válidos', () => {
+  for (const f of ['pc/config.example.json', 'phone/config.example.json', 'phonebox/atajos-y-reglas.example.json']) {
+    assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')), f);
+  }
+});
+
+test('ningún archivo trackeado parece contener un token de Telegram', () => {
+  const re = /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/;
+  const root = path.join(__dirname, '..');
+  const revisar = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === '.git' || e.name === 'node_modules') continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) revisar(p);
+      else if (/\.(md|js|py|json|ps1|sh|yml|txt)$/.test(e.name)) assert.ok(!re.test(fs.readFileSync(p, 'utf8')), 'posible token en ' + p);
+    }
+  };
+  revisar(root);
+});

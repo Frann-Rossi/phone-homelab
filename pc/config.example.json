@@ -1,9 +1,9 @@
 {
   "owner_id": 123456789,
-  "workdir": "D:\OpenCodeBot",
+  "workdir": "D:\\OpenCodeBot",
   "model": "opencode/big-pickle",
   "timeout_sec": 300,
   "lock_port": 47631,
-  "pwsh": "C:\Program Files\PowerShell\7\pwsh.exe",
+  "pwsh": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
   "clean_days": 30
 }
