@@ -18,7 +18,12 @@ más un segundo bot en la PC que maneja OpenCode con una **cuenta de Windows lim
 
 ## Antes de empezar: preguntale a la persona
 No inventes ni supongas estos datos:
-0. ¿El servidor va a ser un **celular Android** o una **PC vieja**? Si es una PC (con Windows o Linux, **no hace falta instalar otro sistema**), seguí la sección 6 de `docs/INSTALACION.md` y avisale que el arranque automático no está probado en hardware real; si es un celular, las preguntas siguientes.
+0. **Primera pregunta, siempre:** ¿qué equipo va a ser el servidor que queda encendido?
+   - **a) Un celular Android** → seguí las preguntas 1 a 5 y las secciones 1 a 5 de `docs/INSTALACION.md`.
+   - **b) Una PC vieja con Windows** → sección 6.1 (`server-windows/install.ps1`).
+   - **c) Una PC vieja con Linux** → sección 6.2 (`server-linux/install.sh`).
+
+   Si elige una PC, **no le propongas instalar otro sistema operativo**: se usa el que ya tenga. Si no sabe cuál tiene, comprobalo vos con un comando (por ejemplo `uname` o `ver`) o preguntale. Avisale que el arranque automático de esa opción no está probado en hardware real. Recordale que necesita **cable de red** para Wake-on-LAN.
 1. ¿Qué celular y qué versión de Android? ¿Ya tiene Termux instalado? ¿Es root o no? (esta guía es sin root)
 2. ¿IP local y dirección MAC de la PC? (la IP debería ser fija o reservada en el router)
 3. ¿Quiere solo el bot del celular, o también el bot de la PC con OpenCode (opcional, sección 5)?
