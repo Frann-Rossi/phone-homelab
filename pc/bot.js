@@ -248,10 +248,30 @@ async function askSessions() {
   if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
   if (!l.length) { await send('No hay sesiones guardadas del bot. No hay nada que borrar.'); return; }
   const ts = Math.floor(Date.now() / 1000);
+  l.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const info = sesInfo(l.map((x) => x.id));
+  const hora = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const rows = l.slice(0, 20).map((x, i) => {
+    const t = (info[x.id] || '(sin título)').replace(/\s+/g, ' ').slice(0, 30);
+    return [{ text: `🗑 ${i + 1}. ${t} · ${hora(x.updated || x.created || Date.now())}`, callback_data: `s1:${x.id}:${ts}` }];
+  });
+  rows.push([{ text: `Borrar todas (${l.length})`, callback_data: `sall:${ts}` }, { text: 'Cerrar', callback_data: 'no' }]);
   await api('sendMessage', { chat_id: CFG.owner_id,
-    text: `Hay ${l.length} sesión(es) de OpenCode creadas por este bot (carpeta ${CFG.workdir}).\n` +
-      'Borrarlas elimina el historial de esas conversaciones y no se puede deshacer. No toca tus archivos ni tus sesiones de la PC en otras carpetas.',
-    reply_markup: { inline_keyboard: [[{ text: `Borrar las ${l.length}`, callback_data: `ses:${ts}` }, { text: 'No', callback_data: 'no' }]] } });
+    text: `Sesiones de OpenCode creadas por este bot: ${l.length}${l.length > 20 ? ' (se muestran las 20 más recientes)' : ''}.\n` +
+      'Tocá una para borrarla (no se puede deshacer). No toca tus archivos ni tus sesiones de la PC en otras carpetas.',
+    reply_markup: { inline_keyboard: rows } });
+}
+// títulos de las sesiones: el comando "session list" no los trae, se leen (solo lectura) de la base de datos de OpenCode
+function sesInfo(ids) {
+  const r = {};
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(require('os').homedir(), '.local', 'share', 'opencode', 'opencode.db'), { readOnly: true });
+    const st = db.prepare('select title, slug from session_v2 where id = ?');
+    for (const id of ids) { const row = st.get(id); if (row && (row.title || row.slug)) r[id] = String(row.title || row.slug); }
+    db.close();
+  } catch (e) { log('titulos de sesiones:', e.message); }
+  return r;
 }
 
 async function handleCallback(cq) {
@@ -269,6 +289,30 @@ async function handleCallback(cq) {
     if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
     state.model = elegido; state.cont = false; saveState();
     await send(`Modelo: ${elegido}\nLa próxima respuesta empieza una sesión nueva.`);
+    return;
+  }
+  const m1 = /^s1:(ses_\w+):(\d+)$/.exec(d);
+  if (m1) {
+    if (Date.now() / 1000 - Number(m1[2]) > 600) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
+    if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+    const l = await botSessions();
+    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    // solo se borra si sigue siendo una sesión de la carpeta del bot
+    if (!l.some((x) => x.id === m1[1])) { await send('Esa sesión ya no existe.'); await askSessions(); return; }
+    const ok = await ocRun(['session', 'delete', m1[1]]) !== null;
+    log('sesion', m1[1], ok ? 'borrada' : 'fallo');
+    state.cont = false; saveState();
+    await send(ok ? 'Sesión borrada.' : 'No pude borrar esa sesión.');
+    await askSessions();
+    return;
+  }
+  const ma = /^sall:(\d+)$/.exec(d);
+  if (ma) {
+    if (Date.now() / 1000 - Number(ma[1]) > 600) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
+    const l = await botSessions();
+    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    await api('sendMessage', { chat_id: CFG.owner_id, text: `¿Seguro que querés borrar las ${l.length} sesiones del bot? No se puede deshacer.`,
+      reply_markup: { inline_keyboard: [[{ text: `Sí, borrar las ${l.length}`, callback_data: `ses:${ma[1]}` }, { text: 'No', callback_data: 'no' }]] } });
     return;
   }
   const ms = /^ses:(\d+)$/.exec(d);
