@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const cp = require('child_process');
+const { officeText } = require('./office.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -80,27 +81,31 @@ function runJob(prompt, mode = 'run', attach = '') {
 
 // ---- archivos (imágenes y documentos): se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
-const DOC_EXT = ['.pdf', '.txt', '.md', '.csv', '.json', '.xml', '.html', '.log', '.yaml', '.yml', '.ini', '.toml', '.sql', '.py', '.js', '.ts', '.ps1', '.sh'];
+// texto plano: se adjunta tal cual
+const TEXT_EXT = ['.txt', '.md', '.csv', '.tsv', '.json', '.xml', '.html', '.htm', '.log', '.yaml', '.yml', '.ini', '.toml', '.cfg', '.sql', '.py', '.js', '.ts', '.java', '.c', '.cpp', '.cs', '.go', '.rs', '.php', '.sh', '.ps1'];
+const OFFICE_EXT = ['.docx', '.xlsx', '.pptx'];              // se extrae el texto a un .txt y se adjunta ese
+// programas y accesos que Windows ejecuta al abrirlos: no se guardan
+const BLOCK_EXT = ['.exe', '.msi', '.dll', '.scr', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.jse', '.wsf', '.wsh', '.hta', '.lnk', '.reg', '.pif', '.msc', '.cpl', '.jar', '.apk'];
 
 function fileOf(msg) {
   if (msg.photo && msg.photo.length) { const p = msg.photo[msg.photo.length - 1]; return { file_id: p.file_id, size: p.file_size, kind: 'img' }; }
-  const d = msg.document;
+  const d = msg.document || msg.audio || msg.video || msg.voice;
   if (!d) return null;
   if (/^image\//.test(d.mime_type || '')) return { file_id: d.file_id, size: d.file_size, kind: 'img' };
-  return { file_id: d.file_id, size: d.file_size, kind: 'doc', name: d.file_name || '' };
+  return { file_id: d.file_id, size: d.file_size, kind: 'doc', name: d.file_name || (msg.voice ? 'audio-de-voz' : msg.video ? 'video' : msg.audio ? 'audio' : '') };
 }
 
 async function handleFile(f, caption) {
   if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
   const esImg = f.kind === 'img';
-  if (f.size && f.size > 10e6) { await send('El archivo es demasiado grande (máximo 10 MB).'); return; }
+  if (f.size && f.size > 20e6) { await send('El archivo es demasiado grande (máximo 20 MB).'); return; }
   let file, ext;
   try {
     const info = await api('getFile', { file_id: f.file_id });
     ext = (path.extname(f.name || '') || path.extname(info.file_path || '') || (esImg ? '.jpg' : '')).toLowerCase();
     if (esImg && !IMG_EXT.includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
-    if (!esImg && !DOC_EXT.includes(ext)) { await send(`No acepto archivos ${ext || 'sin extensión'}. Acepto: ${DOC_EXT.join(' ')}`); return; }
-    const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(30000) });
+    if (BLOCK_EXT.includes(ext)) { await send(`No guardo archivos ${ext}: son programas o accesos directos que Windows ejecuta.`); return; }
+    const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     // se conservan (no se borran solas; /limpiar los trata como cualquier archivo)
     const dir = path.join(CFG.workdir, esImg ? 'imagenes' : 'archivos');
@@ -111,13 +116,27 @@ async function handleFile(f, caption) {
     file = path.join(dir, `${base}-${sello}${ext}`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
   } catch (e) { log('archivo error:', e.message); await send('No pude descargar el archivo.'); return; }
-  log(esImg ? 'imagen' : 'archivo', 'recibido:', ext, fs.statSync(file).size, 'bytes');
+  log(esImg ? 'imagen' : 'archivo', 'recibido:', ext || '(sin extensión)', fs.statSync(file).size, 'bytes');
+
+  // qué se le adjunta a OpenCode y qué se le explica
+  let attach = '', nota = '';
+  if (esImg || TEXT_EXT.includes(ext)) attach = file;
+  else if (ext === '.pdf') {
+    attach = file;
+    await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
+  } else if (OFFICE_EXT.includes(ext)) {
+    fs.mkdirSync(WORK_BOT, { recursive: true });
+    const texto = officeText(file, WORK_BOT);
+    if (texto) { attach = file.slice(0, -ext.length) + '.txt'; fs.writeFileSync(attach, texto, 'utf8'); nota = ` Del archivo extraje el texto a ${attach} (es lo que se le adjunta).`; }
+    else nota = ' No pude extraer el texto de ese archivo.';
+  } else if (ext === '.doc' || ext === '.xls' || ext === '.ppt') nota = ' Es un formato viejo de Office que no sé convertir a texto.';
+  else nota = ' No es un tipo que pueda adjuntar directamente.';
   if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
-  if (ext === '.pdf') await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
+
   const que = esImg ? 'La imagen original' : 'El archivo original';
   const pedido = (caption || (esImg ? 'Describí esta imagen.' : 'Resumí este archivo.')) +
-    `\n\n(${que} quedó guardado en ${file}. Si el pedido es guardar u organizar contenido, copiá también ese archivo junto al resultado.)`;
-  await handleMessage(pedido, file);
+    `\n\n(${que} quedó guardado en ${file}.${nota} Si el pedido es guardar u organizar contenido, copiá también ese archivo junto al resultado.)`;
+  await handleMessage(pedido, attach);
   await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}`);
 }
 
