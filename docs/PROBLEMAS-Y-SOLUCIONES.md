@@ -48,6 +48,7 @@ Registro de lo que falló durante el proyecto, con la causa. Es lo que más ahor
 | Contraseña aleatoria con `System.Web.Security.Membership` | no existe en .NET moderno (PowerShell 7) | generar con `RandomNumberGenerator` |
 | Un `-` suelto como valor (`-Model -`) hacía fallar `inner.ps1` con "el valor del argumento name no es válido" | Windows PowerShell 5.1 interpreta un `-` solo como un parámetro sin nombre | usar una palabra (`default`) como valor "vacío" |
 | El bot no respondía a una foto | el código ignoraba todo mensaje sin `text` (una foto trae `photo` y, como mucho, `caption`) | descargar la imagen con `getFile`, guardarla en la carpeta de trabajo y adjuntarla con `opencode run --file`; solo algunos modelos gratuitos ven imágenes (`big-pickle` no) |
+| Un archivo adjunto con espacios en el nombre devolvía "File not found" (o `-Algo` se tomaba como parámetro) | la ruta viaja por la línea de comandos entre dos PowerShell y Start-Process no entrecomilla los argumentos con espacios | guardar los archivos con un nombre seguro (sin acentos, espacios ni símbolos) |
 | `opencode models` con la cuenta limitada fallaba con "puerto 28894 en uso" | `opencode models` arranca un servicio local con puerto fijo y la sesión del dueño ya lo usa | la cuenta limitada configura su propio puerto (`opencode service set port 28895`), lista los modelos y para el servicio al terminar |
 
 ## Telegram

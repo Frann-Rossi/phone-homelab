@@ -102,7 +102,7 @@ async function handleFile(f, caption) {
   let file, ext;
   try {
     const info = await api('getFile', { file_id: f.file_id });
-    ext = (path.extname(f.name || '') || path.extname(info.file_path || '') || (esImg ? '.jpg' : '')).toLowerCase();
+    ext = (path.extname(f.name || '') || path.extname(info.file_path || '') || (esImg ? '.jpg' : '')).toLowerCase().replace(/[^.\w]/g, '');
     if (esImg && !IMG_EXT.includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
     if (BLOCK_EXT.includes(ext)) { await send(`No guardo archivos ${ext}: son programas o accesos directos que Windows ejecuta.`); return; }
     const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(60000) });
@@ -112,7 +112,9 @@ async function handleFile(f, caption) {
     fs.mkdirSync(dir, { recursive: true });
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
     const sello = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
-    const base = esImg ? 'foto' : (path.basename(f.name || 'archivo', ext).replace(/[^\w.\- ]/g, '_').slice(0, 60) || 'archivo');
+    // nombre seguro: sin acentos, espacios ni símbolos (la ruta viaja por la línea de comandos de Windows y los espacios la cortan)
+    const limpio = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.]+/g, '_').replace(/^[._]+|[._]+$/g, '');
+    const base = esImg ? 'foto' : (limpio(path.basename(f.name || 'archivo', path.extname(f.name || ''))).slice(0, 60) || 'archivo');
     file = path.join(dir, `${base}-${sello}${ext}`);
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
   } catch (e) { log('archivo error:', e.message); await send('No pude descargar el archivo.'); return; }
