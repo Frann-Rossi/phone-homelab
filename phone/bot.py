@@ -1,12 +1,36 @@
 #!/usr/bin/env python3
 """Bot de Telegram del servidor (celular o PC vieja): estado, encender/apagar/suspender la PC. Solo responde a su dueno."""
-import datetime, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
+import contextlib, datetime, hashlib, http.client, io, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
 
 IS_WIN = os.name == "nt"
 if IS_WIN:
     import ctypes, msvcrt
 else:
     import fcntl
+
+
+def bloquear_archivo(f, esperar=True):
+    """Candado exclusivo sobre un archivo abierto (entre procesos). Sin esperar, lanza OSError si otro lo tiene."""
+    if not IS_WIN:
+        fcntl.flock(f, fcntl.LOCK_EX if esperar else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return
+    for _ in range(100 if esperar else 1):
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            if not esperar:
+                raise
+            time.sleep(0.1)
+
+
+def desbloquear_archivo(f):
+    if IS_WIN:
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
 try:                                   # Windows redirige a archivo con cp1252: que un caracter raro no tire el bot
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
@@ -164,15 +188,18 @@ def trigger(key):
     return status
 
 
+if IS_WIN:
+    class MEMSTAT(ctypes.Structure):      # estructura que exige GlobalMemoryStatusEx de Windows
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+
 def meminfo():
     """RAM en kB: {"MemTotal", "MemAvailable"} (Linux/Android desde /proc; Windows con la API del sistema)."""
     if IS_WIN:
-        class MEMSTAT(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
         m = MEMSTAT()
         m.dwLength = ctypes.sizeof(m)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
@@ -335,25 +362,14 @@ class _RemLock:
         self._t.acquire()
         try:
             self._f = open(REM_FILE + ".lock", "w")
-            if IS_WIN:
-                for _ in range(100):
-                    try:
-                        msvcrt.locking(self._f.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        time.sleep(0.1)
-            else:
-                fcntl.flock(self._f, fcntl.LOCK_EX)
+            bloquear_archivo(self._f)
         except Exception:
             self._t.release()
             raise
 
     def __exit__(self, *a):
         try:
-            if IS_WIN:
-                msvcrt.locking(self._f.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(self._f, fcntl.LOCK_UN)
+            desbloquear_archivo(self._f)
         except OSError:
             pass
         finally:
@@ -390,6 +406,23 @@ def rem_when(ts):
     return "%s %02d/%02d %02d:%02d" % (DIAS[t.tm_wday], t.tm_mday, t.tm_mon, t.tm_hour, t.tm_min)
 
 
+def minutos_de(cantidad, unidad):
+    """Minutos de "2" + "horas", "30" + "min", "un" + "dia", "media" + "hora". La unidad se reconoce por su inicial (m, h, d)."""
+    n = {"un": 1, "una": 1, "media": 0.5}.get(cantidad) or int(cantidad)
+    return int(n * (1 if unidad[0] == "m" else 60 if unidad[0] == "h" else 1440))
+
+
+def hora_del_dia(nowdt, h, mi, dias=0):
+    """Fecha y hora de "dentro de `dias` dias a las h:mi"."""
+    return (nowdt + datetime.timedelta(days=dias)).replace(hour=h, minute=mi, second=0, microsecond=0)
+
+
+def hoy_o_manana(nowdt, now, h, mi):
+    """h:mi de hoy; si ya paso, la de manana."""
+    dt = hora_del_dia(nowdt, h, mi)
+    return dt if dt.timestamp() > now else dt + datetime.timedelta(days=1)
+
+
 def parse_remind(arg, now=None):
     """Devuelve (timestamp, texto, repeticion). Lanza ValueError con un mensaje si no se entiende."""
     now = time.time() if now is None else now
@@ -404,10 +437,8 @@ def parse_remind(arg, now=None):
 
     m = re.match(r"^en\s+((?:\d+\s*(?:minutos?|min|m|horas?|hs|h|dias?|d)(?![a-z])\s*)+)(.+)$", a, re.I)
     if m:
-        secs = 0
-        for n, u in re.findall(r"(\d+)\s*(minutos?|min|m|horas?|hs|h|dias?|d)(?![a-z])", m.group(1), re.I):
-            u = u.lower()
-            secs += int(n) * (60 if u[0] == "m" else 3600 if u[0] == "h" else 86400)
+        secs = 60 * sum(minutos_de(n, u.lower()) for n, u in
+                        re.findall(r"(\d+)\s*(minutos?|min|m|horas?|hs|h|dias?|d)(?![a-z])", m.group(1), re.I))
         if secs < 60 or secs > 365 * 86400:
             raise ValueError("El plazo tiene que estar entre 1 minuto y 1 anio.")
         return now + secs, m.group(2).strip(), None
@@ -415,16 +446,12 @@ def parse_remind(arg, now=None):
     m = re.match(r"^(?:todos los d[ií]as|diario)\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
     if m:
         h, mi = hm(m.group(1), m.group(2))
-        dt = nowdt.replace(hour=h, minute=mi, second=0, microsecond=0)
-        if dt.timestamp() <= now:
-            dt += datetime.timedelta(days=1)
-        return dt.timestamp(), m.group(3).strip(), "daily"
+        return hoy_o_manana(nowdt, now, h, mi).timestamp(), m.group(3).strip(), "daily"
 
     m = re.match(r"^ma[nñ]ana\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
     if m:
         h, mi = hm(m.group(1), m.group(2))
-        dt = (nowdt + datetime.timedelta(days=1)).replace(hour=h, minute=mi, second=0, microsecond=0)
-        return dt.timestamp(), m.group(3).strip(), None
+        return hora_del_dia(nowdt, h, mi, dias=1).timestamp(), m.group(3).strip(), None
 
     m = re.match(r"^(\d{1,2})/(\d{1,2})\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
     if m:
@@ -440,10 +467,7 @@ def parse_remind(arg, now=None):
     m = re.match(r"^(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
     if m:
         h, mi = hm(m.group(1), m.group(2))
-        dt = nowdt.replace(hour=h, minute=mi, second=0, microsecond=0)
-        if dt.timestamp() <= now:          # la hora de hoy ya paso: va para manana
-            dt += datetime.timedelta(days=1)
-        return dt.timestamp(), m.group(3).strip(), None
+        return hoy_o_manana(nowdt, now, h, mi).timestamp(), m.group(3).strip(), None
 
     raise ValueError("No entendi la hora.\n\n" + REM_USO)
 
@@ -486,8 +510,7 @@ def natural_remind(text, now=None):
     else:
         m = take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:con\s+)?(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\s+(?:antes|de\s+anticipacion)\b")
         if m:
-            cant = {"un": 1, "una": 1, "media": 0.5}.get(m.group(1)) or int(m.group(1))
-            pre = int(cant * (1 if m.group(2)[0] == "m" else 60 if m.group(2)[0] == "h" else 1440))
+            pre = minutos_de(m.group(1), m.group(2))
             if not 1 <= pre <= 7 * 1440:
                 raise ValueError("El aviso previo tiene que estar entre 1 minuto y 7 dias.")
 
@@ -496,9 +519,7 @@ def natural_remind(text, now=None):
     fecha = None            # ("manana",) | ("hoy",) | (dia, mes)
     h = mi = None
     if rel:
-        cant = {"un": 1, "una": 1, "media": 0.5}.get(rel.group(1)) or int(rel.group(1))
-        u = rel.group(2)[0]
-        mins = int(cant * (1 if u == "m" else 60 if u == "h" else 1440))
+        mins = minutos_de(rel.group(1), rel.group(2))
     else:
         def dia_mas(n):
             d = nowdt + datetime.timedelta(days=n)
@@ -585,9 +606,9 @@ def crear_recordatorio(arg):
     except ValueError as e:
         return False, str(e)
     texto = texto[:300]
-    nota = ""
-    if pre and ts - pre * 60 <= time.time():
-        pre, nota = 0, "\n(El aviso previo ya habria pasado: solo te aviso a la hora.)"
+    aviso_pasado = bool(pre) and ts - pre * 60 <= time.time()
+    if aviso_pasado:
+        pre = 0
     with REM_LOCK:
         items = rem_load()
         if len(items) >= REM_MAX:
@@ -599,8 +620,11 @@ def crear_recordatorio(arg):
         items.append(item)
         rem_save(items)
     log("recordatorio #%d creado para %s%s%s" % (nid, rem_when(ts), " (diario)" if rep else "", " con aviso previo de %d min" % pre if pre else ""))
+    nota = ""
     if pre:
         nota = "\nAviso previo: %s (%d min antes)" % (rem_when(ts - pre * 60), pre)
+    elif aviso_pasado:
+        nota = "\n(El aviso previo ya habria pasado: solo te aviso a la hora.)"
     return True, "Listo (#%d): te aviso %s%s:\n%s%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto, nota)
 
 
@@ -611,7 +635,6 @@ def cmd_recordar(arg):
 def recordar_desde_afuera():
     """Modo `bot.py --recordar`: lee una frase por stdin y crea el recordatorio (lo usa el bot de la PC por SSH).
     Imprime el mensaje para el usuario. Codigo de salida: 0 creado, 2 no se pudo (el mensaje explica por que), 3 la frase no pedia un recordatorio."""
-    import contextlib, io
     frase = sys.stdin.buffer.read().decode("utf-8", "replace").strip()[:1000]
     if "?" in frase or re.match(r"^\W*(que|como|cual|cuales|cuando|donde|por que|explic|decime|dime|contame)", frase.translate(_ACC).lower()):
         return 3                                             # es una pregunta: que la responda el modelo
@@ -865,10 +888,7 @@ def main():
         return
     lock = open(os.path.join(DIR, "bot.lock"), "w")
     try:                                # una sola instancia a la vez
-        if IS_WIN:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        bloquear_archivo(lock, esperar=False)
     except OSError:
         log("ya hay otra instancia, salgo")
         return
