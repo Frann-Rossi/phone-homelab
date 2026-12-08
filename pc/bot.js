@@ -125,7 +125,7 @@ async function handleFile(f, caption) {
   if (esImg || TEXT_EXT.includes(ext)) attach = file;
   else if (ext === '.pdf') {
     attach = file;
-    await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
+    if (caption) await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
   } else if (OFFICE_EXT.includes(ext)) {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const texto = officeText(file, WORK_BOT);
@@ -133,10 +133,16 @@ async function handleFile(f, caption) {
     else nota = ' No pude extraer el texto de ese archivo.';
   } else if (ext === '.doc' || ext === '.xls' || ext === '.ppt') nota = ' Es un formato viejo de Office que no sé convertir a texto.';
   else nota = ' No es un tipo que pueda adjuntar directamente.';
+
+  // sin texto no se llama al modelo (no se gastan tokens): solo se guarda
+  if (!caption) {
+    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\nNo hice nada con él. Para que OpenCode lo use, escribime el pedido (o mandalo de nuevo con un texto) mencionando el archivo.`);
+    return;
+  }
   if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
 
   const que = esImg ? 'La imagen original' : 'El archivo original';
-  const pedido = (caption || (esImg ? 'Describí esta imagen.' : 'Resumí este archivo.')) +
+  const pedido = caption +
     `\n\n(${que} quedó guardado en ${file}.${nota} Si el pedido es guardar u organizar contenido, copiá también ese archivo junto al resultado.)`;
   await handleMessage(pedido, attach);
   await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}`);
