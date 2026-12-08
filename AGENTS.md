@@ -52,7 +52,7 @@ Activar la depuración USB y aceptar la huella del PC en el celular; desactivar 
 cambios en la BIOS; aprobar el aviso de administrador de Windows; crear el bot en @BotFather y escribirle `/start`.
 
 ## Cómo comprobar que quedó bien
-- Tests: `python -m unittest discover -s tests -v` (Linux/Termux; en Windows no corre por `fcntl`) y `node --test tests/pc.test.js`.
+- Tests: `python -m unittest discover -s tests -v` (Linux/Termux y Windows) y `node --test tests/pc.test.js tests/pc-bot.test.js` (el segundo ejecuta el bot real contra un Telegram simulado).
 - Celular: `python bot.py --test` muestra el estado; `python bot.py --push bot_cancelar` prueba el webhook sin riesgo.
 - Telegram: `/estado`, y `/recordar en 1m prueba` (no usa ningún modelo).
 - Bot de la PC: `node bot.js --test "Decime hola"`. **Prueba de aislamiento:** pedirle que cree un archivo fuera de su carpeta; **tiene que fallar** con acceso denegado.
