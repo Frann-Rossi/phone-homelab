@@ -307,6 +307,74 @@ function sesInfo(ids) {
   return r;
 }
 
+// ---- botones: un manejador por tipo (el dato del botón decide cuál) ----
+const LISTA_VENCIDA = (cmd) => `Esa lista venció. Mandá ${cmd} de nuevo.`;
+const CONFIRMACION_VENCIDA = (cmd) => `Esa confirmación venció. Mandá ${cmd} de nuevo.`;
+
+async function cbModelo(md) {
+  if (vencido(md[2])) { await send(LISTA_VENCIDA('/modelo')); return; }
+  if (md[1] === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); return; }
+  const elegido = modelList[Number(md[1])];
+  if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
+  state.model = elegido; state.cont = false; saveState();
+  await send(`Modelo: ${elegido}\nLa próxima respuesta empieza una sesión nueva.`);
+}
+
+async function cbSesionBorrar(m1) {
+  if (vencido(m1[2])) { await send(LISTA_VENCIDA('/sesiones')); return; }
+  if (await ocupado()) return;
+  const l = await botSessions();
+  if (l === null) { await send(NO_LEE_SESIONES); return; }
+  // solo se borra si sigue siendo una sesión de la carpeta del bot
+  if (!l.some((x) => x.id === m1[1])) { await send('Esa sesión ya no existe.'); await askSessions(); return; }
+  const ok = await ocRun(['session', 'delete', m1[1]]) !== null;
+  log('sesion', m1[1], ok ? 'borrada' : 'fallo');
+  state.cont = false; saveState();
+  await send(ok ? 'Sesión borrada.' : 'No pude borrar esa sesión.');
+  await askSessions();
+}
+
+async function cbSesionesTodasPedir(ma) {
+  if (vencido(ma[1])) { await send(LISTA_VENCIDA('/sesiones')); return; }
+  const l = await botSessions();
+  if (l === null) { await send(NO_LEE_SESIONES); return; }
+  await api('sendMessage', { chat_id: CFG.owner_id, text: `¿Seguro que querés borrar las ${l.length} sesiones del bot? No se puede deshacer.`,
+    reply_markup: { inline_keyboard: [[{ text: `Sí, borrar las ${l.length}`, callback_data: `ses:${ma[1]}` }, { text: 'No', callback_data: 'no' }]] } });
+}
+
+async function cbSesionesTodasBorrar(ms) {
+  if (vencido(ms[1])) { await send(CONFIRMACION_VENCIDA('/sesiones')); return; }
+  if (await ocupado()) return;
+  const l = await botSessions();
+  if (l === null) { await send(NO_LEE_SESIONES); return; }
+  let ok = 0, fail = 0;
+  for (const x of l) { if (await ocRun(['session', 'delete', x.id]) !== null) ok++; else fail++; }
+  state.cont = false; saveState();
+  log('sesiones:', ok, 'borradas', fail, 'fallos');
+  await send(`Listo: borré ${ok} sesión(es).${fail ? `\nNo pude borrar ${fail}.` : ''}\nLa próxima respuesta empieza una sesión nueva.`);
+}
+
+async function cbLimpiar(mm) {
+  if (vencido(mm[2])) { await send(CONFIRMACION_VENCIDA('/limpiar')); return; }
+  if (await ocupado()) return;
+  let ok = 0, fail = 0, freed = 0;
+  for (const x of cleanCandidates(Number(mm[1]))) {
+    if (!inWork(x.path)) { fail++; continue; }
+    try { fs.rmSync(x.path, { recursive: true, force: true, maxRetries: 2 }); ok++; freed += x.size; }
+    catch (e) { fail++; log('limpiar error:', x.name, e.message); }
+  }
+  log('limpiar:', ok, 'borrados', fail, 'fallos', fmtSize(freed));
+  await send(`Listo: borré ${ok} elemento(s) y liberé ${fmtSize(freed)}.${fail ? `\nNo pude borrar ${fail} (quedaron en su lugar).` : ''}`);
+}
+
+const BOTONES = [
+  [/^mod:(\d{1,2}|-):(\d+)$/, cbModelo],
+  [/^s1:(ses_\w+):(\d+)$/, cbSesionBorrar],
+  [/^sall:(\d+)$/, cbSesionesTodasPedir],
+  [/^ses:(\d+)$/, cbSesionesTodasBorrar],
+  [/^lim:(\d{1,4}):(\d+)$/, cbLimpiar],
+];
+
 async function handleCallback(cq) {
   if (!cq || !cq.from || cq.from.id !== CFG.owner_id) return;
   api('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
@@ -314,66 +382,10 @@ async function handleCallback(cq) {
   if (m) api('editMessageReplyMarkup', { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   const d = String(cq.data || '');
   if (d === 'no') { await send('Cancelado, no borré nada.'); return; }
-  const md = /^mod:(\d{1,2}|-):(\d+)$/.exec(d);
-  if (md) {
-    if (vencido(md[2])) { await send('Esa lista venció. Mandá /modelo de nuevo.'); return; }
-    if (md[1] === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); return; }
-    const elegido = modelList[Number(md[1])];
-    if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
-    state.model = elegido; state.cont = false; saveState();
-    await send(`Modelo: ${elegido}\nLa próxima respuesta empieza una sesión nueva.`);
-    return;
+  for (const [re, fn] of BOTONES) {
+    const hit = re.exec(d);
+    if (hit) { await fn(hit); return; }
   }
-  const m1 = /^s1:(ses_\w+):(\d+)$/.exec(d);
-  if (m1) {
-    if (vencido(m1[2])) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
-    if (await ocupado()) return;
-    const l = await botSessions();
-    if (l === null) { await send(NO_LEE_SESIONES); return; }
-    // solo se borra si sigue siendo una sesión de la carpeta del bot
-    if (!l.some((x) => x.id === m1[1])) { await send('Esa sesión ya no existe.'); await askSessions(); return; }
-    const ok = await ocRun(['session', 'delete', m1[1]]) !== null;
-    log('sesion', m1[1], ok ? 'borrada' : 'fallo');
-    state.cont = false; saveState();
-    await send(ok ? 'Sesión borrada.' : 'No pude borrar esa sesión.');
-    await askSessions();
-    return;
-  }
-  const ma = /^sall:(\d+)$/.exec(d);
-  if (ma) {
-    if (vencido(ma[1])) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
-    const l = await botSessions();
-    if (l === null) { await send(NO_LEE_SESIONES); return; }
-    await api('sendMessage', { chat_id: CFG.owner_id, text: `¿Seguro que querés borrar las ${l.length} sesiones del bot? No se puede deshacer.`,
-      reply_markup: { inline_keyboard: [[{ text: `Sí, borrar las ${l.length}`, callback_data: `ses:${ma[1]}` }, { text: 'No', callback_data: 'no' }]] } });
-    return;
-  }
-  const ms = /^ses:(\d+)$/.exec(d);
-  if (ms) {
-    if (vencido(ms[1])) { await send('Esa confirmación venció. Mandá /sesiones de nuevo.'); return; }
-    if (await ocupado()) return;
-    const l = await botSessions();
-    if (l === null) { await send(NO_LEE_SESIONES); return; }
-    let ok = 0, fail = 0;
-    for (const x of l) { if (await ocRun(['session', 'delete', x.id]) !== null) ok++; else fail++; }
-    state.cont = false; saveState();
-    log('sesiones:', ok, 'borradas', fail, 'fallos');
-    await send(`Listo: borré ${ok} sesión(es).${fail ? `\nNo pude borrar ${fail}.` : ''}\nLa próxima respuesta empieza una sesión nueva.`);
-    return;
-  }
-  const mm = /^lim:(\d{1,4}):(\d+)$/.exec(d);
-  if (!mm) return;
-  if (vencido(mm[2])) { await send('Esa confirmación venció. Mandá /limpiar de nuevo.'); return; }
-  if (await ocupado()) return;
-  const c = cleanCandidates(Number(mm[1]));
-  let ok = 0, fail = 0, freed = 0;
-  for (const x of c) {
-    if (!inWork(x.path)) { fail++; continue; }
-    try { fs.rmSync(x.path, { recursive: true, force: true, maxRetries: 2 }); ok++; freed += x.size; }
-    catch (e) { fail++; log('limpiar error:', x.name, e.message); }
-  }
-  log('limpiar:', ok, 'borrados', fail, 'fallos', fmtSize(freed));
-  await send(`Listo: borré ${ok} elemento(s) y liberé ${fmtSize(freed)}.${fail ? `\nNo pude borrar ${fail} (quedaron en su lugar).` : ''}`);
 }
 
 async function handle(msg) {

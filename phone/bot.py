@@ -480,6 +480,78 @@ _ARRIBA = {"hace", "haceme", "hacer", "hacerme", "hazme", "crea", "creame", "cre
 _ABAJO = {"para", "de", "a", "el", "la", "que", "y", "en", "por", "me", "te"}
 
 
+def _aviso_previo(take):
+    """Aviso previo: "avisame un rato antes" (30 min) o "1 hora antes" / "con 15 minutos de anticipacion". Devuelve minutos o None."""
+    if take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:un\s+rato|un\s+poco)\s+antes\b"):
+        return 30
+    m = take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:con\s+)?(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\s+(?:antes|de\s+anticipacion)\b")
+    if not m:
+        return None
+    pre = minutos_de(m.group(1), m.group(2))
+    if not 1 <= pre <= 7 * 1440:
+        raise ValueError("El aviso previo tiene que estar entre 1 minuto y 7 dias.")
+    return pre
+
+
+def _fecha_natural(take, nowdt):
+    """Fecha dicha en palabras: ("manana",) | ("hoy",) | (dia, mes) | None."""
+    def dia_mas(n):
+        d = nowdt + datetime.timedelta(days=n)
+        return (d.day, d.month)
+    sem = take(r"\b(?:el\s+|este\s+|proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")   # "el viernes 11/12": se quita igual
+    m = take(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b")
+    if m:
+        return (int(m.group(1)), int(m.group(2)))
+    if take(r"\bpasado\s+manana\b"):
+        return dia_mas(2)
+    if take(r"\bmanana\b"):
+        return ("manana",)
+    if take(r"\bhoy\b"):
+        return ("hoy",)
+    if sem:
+        return dia_mas((_DIAS_SEM.index(sem.group(1)) - nowdt.weekday()) % 7 or 7)
+    m = take(r"\bel\s+(\d{1,2})\b(?![:/.\d]|\s*(?:am|pm|hs?)\b)")      # "el 15": dia del mes
+    if m:
+        d = int(m.group(1))
+        return (d, nowdt.month if d >= nowdt.day else (nowdt.month % 12) + 1)
+    return None
+
+
+def _hora_natural(take, periodo):
+    """Hora dicha en palabras ("a las 10 am", "22:30", "mediodia"). Devuelve (h, mi) en 24 h o None."""
+    marca = ""
+    m = take(r"\b(?:a\s+las?\s+|a\s+la\s+)?(\d{1,2})[:.](\d{2})\s*(am|pm|hs?|horas)?\b")
+    if m:
+        h, mi, marca = int(m.group(1)), int(m.group(2)), m.group(3) or ""
+    else:
+        m = take(r"\ba\s+las?\s+(\d{1,2})\s*(am|pm|hs?|horas)?\b") or take(r"\b(\d{1,2})\s*(am|pm)\b")
+        if m:
+            h, mi, marca = int(m.group(1)), 0, m.group(2) or ""
+        elif take(r"\bmediodia\b"):
+            h, mi = 12, 0
+        elif take(r"\bmedianoche\b"):
+            h, mi = 0, 0
+        else:
+            return None
+    if (marca == "pm" or periodo in ("tarde", "noche")) and h < 12:
+        h += 12
+    elif periodo == "noche" and h == 12:
+        h = 0
+    elif marca == "am" and h == 12:
+        h = 0
+    return h, mi
+
+
+def _cuerpo_del_recordatorio(st):
+    """Lo que queda de la frase sin las palabras de pedido ("hace un recordatorio para...") ni conectores sueltos."""
+    toks, ntoks = st["o"].split(), st["n"].split()
+    while toks and ntoks[0].strip(",.:;") in _ARRIBA:
+        toks.pop(0), ntoks.pop(0)
+    while toks and ntoks[-1].strip(",.:;") in _ABAJO:
+        toks.pop(), ntoks.pop()
+    return " ".join(toks).strip(" ,.:;-")
+
+
 def natural_remind(text, now=None):
     """Convierte una frase normal ("hace un recordatorio para 11/12 a las 10 am para inscripciones") en el formato de /recordar.
     Devuelve None si el mensaje no pide un recordatorio; lanza ValueError si lo pide pero falta la hora o el motivo.
@@ -502,93 +574,39 @@ def natural_remind(text, now=None):
     periodo = take(r"\b(?:de|por|en)\s+la\s+(manana|tarde|noche|madrugada)\b")
     periodo = periodo.group(1) if periodo else ""
     diario = bool(take(r"\b(?:todos\s+los\s+dias|cada\s+dia|diariamente|diario)\b"))
-
-    # aviso previo: "avisame un rato antes" (30 min) o "avisame 1 hora antes" / "con 15 minutos de anticipacion"
-    pre = None
-    if take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:un\s+rato|un\s+poco)\s+antes\b"):
-        pre = 30
-    else:
-        m = take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:con\s+)?(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\s+(?:antes|de\s+anticipacion)\b")
-        if m:
-            pre = minutos_de(m.group(1), m.group(2))
-            if not 1 <= pre <= 7 * 1440:
-                raise ValueError("El aviso previo tiene que estar entre 1 minuto y 7 dias.")
+    pre = _aviso_previo(take)
 
     rel = take(r"\b(?:en|dentro\s+de)\s+(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\b")
-    mins = None
-    fecha = None            # ("manana",) | ("hoy",) | (dia, mes)
-    h = mi = None
+    mins, fecha, hora = None, None, None
     if rel:
         mins = minutos_de(rel.group(1), rel.group(2))
     else:
-        def dia_mas(n):
-            d = nowdt + datetime.timedelta(days=n)
-            return (d.day, d.month)
-        sem = take(r"\b(?:el\s+|este\s+|proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")   # "el viernes 11/12": se quita igual
-        m = take(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b")
-        if m:
-            fecha = (int(m.group(1)), int(m.group(2)))
-        elif take(r"\bpasado\s+manana\b"):
-            fecha = dia_mas(2)
-        elif take(r"\bmanana\b"):
-            fecha = ("manana",)
-        elif take(r"\bhoy\b"):
-            fecha = ("hoy",)
-        elif sem:
-            falta = (_DIAS_SEM.index(sem.group(1)) - nowdt.weekday()) % 7 or 7
-            fecha = dia_mas(falta)
-        else:
-            m = take(r"\bel\s+(\d{1,2})\b(?![:/.\d]|\s*(?:am|pm|hs?)\b)")      # "el 15": dia del mes
-            if m:
-                d = int(m.group(1))
-                mes = nowdt.month if d >= nowdt.day else (nowdt.month % 12) + 1
-                fecha = (d, mes)
-        marca = ""
-        m = take(r"\b(?:a\s+las?\s+|a\s+la\s+)?(\d{1,2})[:.](\d{2})\s*(am|pm|hs?|horas)?\b")
-        if m:
-            h, mi, marca = int(m.group(1)), int(m.group(2)), m.group(3) or ""
-        else:
-            m = take(r"\ba\s+las?\s+(\d{1,2})\s*(am|pm|hs?|horas)?\b") or take(r"\b(\d{1,2})\s*(am|pm)\b")
-            if m:
-                h, mi, marca = int(m.group(1)), 0, m.group(2) or ""
-            elif take(r"\bmediodia\b"):
-                h, mi = 12, 0
-            elif take(r"\bmedianoche\b"):
-                h, mi = 0, 0
-        if h is None:
+        fecha = _fecha_natural(take, nowdt)
+        hora = _hora_natural(take, periodo)
+        if hora is None:
             raise ValueError("No entendi a que hora quieres el recordatorio.\n" + uso)
-        if (marca == "pm" or periodo in ("tarde", "noche")) and h < 12:
-            h += 12
-        elif periodo == "noche" and h == 12:
-            h = 0
-        elif marca == "am" and h == 12:
-            h = 0
 
-    toks, ntoks = st["o"].split(), st["n"].split()
-    while toks and ntoks[0].strip(",.:;") in _ARRIBA:
-        toks.pop(0), ntoks.pop(0)
-    while toks and ntoks[-1].strip(",.:;") in _ABAJO:
-        toks.pop(), ntoks.pop()
-    cuerpo = " ".join(toks).strip(" ,.:;-")
+    cuerpo = _cuerpo_del_recordatorio(st)
     if not cuerpo:
         raise ValueError("Que quieres que te recuerde?\n" + uso)
 
     if mins is not None:
         canon = "en %dm %s" % (mins, cuerpo)
     else:
-        hora = "%02d:%02d" % (h, mi)
+        h, mi = hora
+        hhmm = "%02d:%02d" % (h, mi)
         if diario:
-            canon = "todos los dias %s %s" % (hora, cuerpo)
+            canon = "todos los dias %s %s" % (hhmm, cuerpo)
         elif fecha and fecha[0] == "manana":
-            canon = "manana %s %s" % (hora, cuerpo)
+            canon = "manana %s %s" % (hhmm, cuerpo)
         elif fecha and fecha[0] == "hoy":
             if nowdt.replace(hour=min(h, 23), minute=min(mi, 59), second=0, microsecond=0).timestamp() <= now:
                 raise ValueError("Esa hora de hoy ya paso.\n" + uso)
-            canon = "%s %s" % (hora, cuerpo)
+            canon = "%s %s" % (hhmm, cuerpo)
         elif fecha:
-            canon = "%02d/%02d %s %s" % (fecha[0], fecha[1], hora, cuerpo)
+            canon = "%02d/%02d %s %s" % (fecha[0], fecha[1], hhmm, cuerpo)
         else:
-            canon = "%s %s" % (hora, cuerpo)
+            canon = "%s %s" % (hhmm, cuerpo)
     parse_remind(canon, now)            # valida (hora o fecha imposibles) antes de devolverlo
     return ("antes=%d " % pre + canon) if pre else canon
 
