@@ -290,6 +290,15 @@ async function handle(msg) {
   await handleMessage(text);
 }
 
+// cola de pedidos/archivos: si llegan varios juntos se atienden en orden en vez de chocar
+let cola = Promise.resolve(), pendientes = 0;
+function enqueue(msg) {
+  if (!msg) return;
+  if (pendientes > 0 || job) send('En cola: lo atiendo apenas termine el anterior.').catch(() => {});
+  pendientes++;
+  cola = cola.then(() => handle(msg)).catch((e) => log('handle error:', e.message)).finally(() => { pendientes--; });
+}
+
 async function main() {
   // una sola instancia
   await new Promise((res, rej) => {
@@ -323,7 +332,8 @@ async function main() {
       for (const u of ups) {
         offset = u.update_id + 1;
         if (u.callback_query) handleCallback(u.callback_query).catch((e) => log('callback error:', e.message));
-        else handle(u.message).catch((e) => log('handle error:', e.message));
+        else if (u.message && /^\//.test((u.message.text || '').trim())) handle(u.message).catch((e) => log('handle error:', e.message)); // comandos: al instante (/parar no puede esperar)
+        else enqueue(u.message);   // pedidos y archivos: uno después del otro
       }
     } catch (e) {
       log('poll error:', e.message);
