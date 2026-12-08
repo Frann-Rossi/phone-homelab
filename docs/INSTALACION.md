@@ -74,3 +74,38 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
 4. Copiar `pc/bot.js`, `pc/office.js`, `pc/util.js`, `pc/run-as-bot.ps1`, `pc/config.example.json` (como `config.json`) a `%USERPROFILE%\tools\pc-opencode-bot\`; guardar el token en `token`.
 5. Probar sin Telegram: `node bot.js --test "Decime hola"`. Luego copiar `pc/iniciar-oculto.vbs` a `shell:startup`.
 6. Probar el aislamiento pidiéndole al agente escribir fuera de su carpeta: tiene que fallar.
+
+## 6. Alternativa: una PC vieja como servidor (en vez del celular)
+
+> **⚠ No probado en hardware real.** Esta sección y la carpeta `server-linux/` se escribieron a partir del código y se comprobaron solo en su forma
+> (los tests verifican que los archivos tengan la estructura esperada y el bot corre en Linux, porque Termux ya es Linux). El arranque automático y
+> el Wake-on-LAN desde otra máquina **no se probaron**. Cada persona tiene que probarlo en su equipo.
+
+La idea es la misma que con el celular, pero el equipo que queda siempre encendido es una PC vieja. La **PC principal** puede apagarse y hacer su vida
+normal: el servidor la despierta (Wake-on-LAN) y la apaga o suspende (webhook de PhoneBox), igual que el celular. El bot es el mismo (`phone/bot.py`).
+
+**Requisitos de la PC vieja**
+- **Cable de red (Ethernet).** El Wake-on-LAN casi nunca funciona por Wi-Fi.
+- Las dos PC en la **misma red local** (mismo router), con IP fija o reservada para cada una.
+- Linux con systemd (Debian o Ubuntu Server) y Python 3 (`sudo apt install python3 openssh-server`). Con 1 GB de RAM alcanza.
+- Encendida todo el día: gasta entre 20 y 60 W, bastante más que un celular.
+
+**Pasos**
+1. Hacé la parte de la PC principal igual que arriba: sección 2 (PhoneBox, modo LAN, webhook, huella del certificado) y el Wake-on-LAN de la sección 3, punto 5.
+2. En @BotFather creá un bot (`/newbot`) y averiguá tu ID numérico (sección 3, punto 1). Un token por programa: no reutilices el del celular si éste sigue encendido.
+3. En la PC vieja, cloná el repositorio y ejecutá:
+   ```
+   bash server-linux/install.sh
+   ```
+   La primera vez crea `~/phonebot/config.json` a partir de `server-linux/config.example.json` y se detiene para que lo edites
+   (ID de Telegram, IP y MAC de la **PC principal**, huella del certificado). Volvé a ejecutarlo: pide los dos tokens sin mostrarlos
+   (quedan con permisos 600) e instala el servicio `phonebot` con systemd.
+4. Comprobá: `systemctl status phonebot`, el registro con `journalctl -u phonebot -f`, y en Telegram `/estado` y `/pc`.
+5. Probá `/prender` con la PC principal apagada. Si no despierta, es lo habitual: ver la tabla de Wake-on-LAN de `PROBLEMAS-Y-SOLUCIONES.md`.
+
+**Diferencias con el celular**
+- Sin Termux, `termux-wake-lock` ni `run.sh`: systemd reinicia el bot solo si se cae (`Restart=always`) y lo arranca con el sistema.
+- La batería no se muestra (el bot la omite si no existe `termux-battery-status`).
+- `/estado` usa el nombre de `server_name` (en el ejemplo, "Servidor").
+- Los registros van a `journalctl`, no a un archivo.
+- El panel de PhoneBox sigue siendo opcional: sin celular, podés usar cualquier pantalla.

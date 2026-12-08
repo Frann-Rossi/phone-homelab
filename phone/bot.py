@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bot de Telegram del celular: estado, encender/apagar/suspender la PC. Solo responde a su dueno."""
+"""Bot de Telegram del servidor (celular o PC vieja): estado, encender/apagar/suspender la PC. Solo responde a su dueno."""
 import datetime, fcntl, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
 
 DIR = os.path.dirname(os.path.abspath(__file__))   # la carpeta donde esta el bot (config, token, logs)
@@ -14,6 +14,9 @@ except OSError:
     WEBHOOK = ""
 API = "https://api.telegram.org/bot%s/" % TOKEN
 OWNER = int(CFG["owner_id"])
+# como se llama el equipo que hace de servidor (celular, "Servidor" si es una PC vieja...); opcional en config.json
+SRV = str(CFG.get("server_name", "Celular"))
+EL_SRV = "el " + SRV.lower()
 STARTED = time.time()
 wake_active = False
 last_wake = 0.0
@@ -159,7 +162,7 @@ def status_text():
     total, avail = mi["MemTotal"] / 1024, mi["MemAvailable"] / 1024
     du = shutil.disk_usage(os.path.expanduser("~"))
     up = time.clock_gettime(time.CLOCK_BOOTTIME)
-    lines = ["Celular (servidor)",
+    lines = [SRV if "servidor" in SRV.lower() else SRV + " (servidor)",
              "Encendido hace %s" % fmt_dur(up),
              "RAM: %d MB libres de %d MB (%d%%)" % (avail, total, avail * 100 / total),
              "Disco: %.1f GB libres de %.1f GB (%d%%)" % (du.free / 2**30, du.total / 2**30, du.free * 100 / du.total)]
@@ -440,7 +443,7 @@ def handle(msg):
         return
     cmd = text.split()[0].split("@")[0].lower()
     if cmd in ("/start", "/ayuda", "/help"):
-        send("Comandos:\n/estado - estado del celular y de la PC\n/pc - la PC esta prendida?\n"
+        send("Comandos:\n/estado - estado de " + EL_SRV + " y de la PC\n/pc - la PC esta prendida?\n"
              "/prender - enciende la PC (Wake-on-LAN)\n/apagar - apaga la PC (60 s, con confirmacion)\n"
              "/suspender - suspende la PC (con confirmacion)\n/cancelar - cancela un apagado en curso\n/ram - libera la memoria en cache de la PC\n"
              "/recordar - te avisa algo a una hora (ej: /recordar 17:30 llamar)\n/recordatorios - ver los pendientes\n/olvidar N - borrar uno")
@@ -504,14 +507,14 @@ def monitor():
             free_pct = du.free * 100 / du.total
             if free_pct < CFG["disk_alert_free_pct"] and not disk_alert:
                 disk_alert = True
-                send("Alerta: queda poco disco en el celular (%d%% libre)." % free_pct)
+                send("Alerta: queda poco disco en %s (%d%% libre)." % (EL_SRV, free_pct))
             elif free_pct >= CFG["disk_alert_free_pct"] + 3:
                 disk_alert = False
             mi = meminfo()
             avail_pct = mi["MemAvailable"] * 100 / mi["MemTotal"]
             if avail_pct < CFG["mem_alert_avail_pct"] and not mem_alert:
                 mem_alert = True
-                send("Alerta: poca RAM disponible en el celular (%d%%)." % avail_pct)
+                send("Alerta: poca RAM disponible en %s (%d%%)." % (EL_SRV, avail_pct))
             elif avail_pct >= CFG["mem_alert_avail_pct"] + 5:
                 mem_alert = False
             b = battery()
@@ -519,7 +522,7 @@ def monitor():
                 pct = b["percentage"]
                 if pct <= 20 and b.get("status") != "CHARGING" and not bat_alert:
                     bat_alert = True
-                    send("Alerta: bateria del celular al %d%% y sin cargar." % pct)
+                    send("Alerta: bateria de %s al %d%% y sin cargar." % (EL_SRV, pct))
                 elif pct >= 30 or b.get("status") == "CHARGING":
                     bat_alert = False
             if CFG.get("notify_pc_state"):
@@ -559,7 +562,7 @@ def main():
     log("bot iniciado")
     try:
         api("setMyCommands", commands=[
-            {"command": "estado", "description": "Estado del celular y de la PC"},
+            {"command": "estado", "description": "Estado del servidor y de la PC"},
             {"command": "pc", "description": "La PC esta prendida?"},
             {"command": "prender", "description": "Encender la PC (Wake-on-LAN)"},
             {"command": "apagar", "description": "Apagar la PC (con confirmacion)"},

@@ -24,7 +24,7 @@ test('limpio: nombre vacío o solo símbolos queda vacío', () => {
 });
 
 test('los JSON de ejemplo son válidos', () => {
-  for (const f of ['pc/config.example.json', 'phone/config.example.json', 'phonebox/atajos-y-reglas.example.json']) {
+  for (const f of ['pc/config.example.json', 'phone/config.example.json', 'server-linux/config.example.json', 'phonebox/atajos-y-reglas.example.json']) {
     assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(__dirname, '..', f), 'utf8')), f);
   }
 });

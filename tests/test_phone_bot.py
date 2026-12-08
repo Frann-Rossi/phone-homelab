@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -182,6 +183,40 @@ class Config(unittest.TestCase):
             cfg = json.load(f)
         for clave in ("owner_id", "pc_mac", "pc_ip", "pc_cert_sha256"):
             self.assertIn(clave, cfg)
+
+
+class ServidorLinux(unittest.TestCase):
+    """Archivos para usar una PC vieja como servidor (no se prueban en hardware real, solo su forma)."""
+
+    def test_nombre_por_defecto_es_celular(self):
+        self.assertEqual(bot.SRV, "Celular")
+        self.assertEqual(bot.EL_SRV, "el celular")
+
+    def test_config_de_ejemplo_del_servidor(self):
+        with open(os.path.join(ROOT, "server-linux", "config.example.json")) as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["server_name"], "Servidor")
+        for clave in ("owner_id", "pc_mac", "pc_ip", "pc_cert_sha256"):
+            self.assertIn(clave, cfg)
+
+    def test_unidad_systemd(self):
+        with open(os.path.join(ROOT, "server-linux", "phonebot.service")) as f:
+            txt = f.read()
+        for esperado in ("[Unit]", "[Service]", "[Install]", "Restart=always", "User=__USER__",
+                         "ExecStart=/usr/bin/python3 __DIR__/bot.py", "WantedBy=multi-user.target"):
+            self.assertIn(esperado, txt)
+
+    def test_install_sh_tiene_sintaxis_valida(self):
+        if not shutil.which("bash"):
+            self.skipTest("no hay bash")
+        r = subprocess.run(["bash", "-n", os.path.join(ROOT, "server-linux", "install.sh")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_install_sh_no_pone_secretos_en_la_linea_de_comandos(self):
+        with open(os.path.join(ROOT, "server-linux", "install.sh")) as f:
+            txt = f.read()
+        self.assertIn("read -rs", txt)
+        self.assertIn("chmod 600", txt)
 
 
 if __name__ == "__main__":

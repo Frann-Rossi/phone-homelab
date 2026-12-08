@@ -1,0 +1,17 @@
+# Servicio de systemd para el bot en una PC vieja con Linux. NO PROBADO en hardware real.
+# install.sh reemplaza __USER__ y __DIR__ y lo copia a /etc/systemd/system/phonebot.service
+[Unit]
+Description=Bot de Telegram del servidor casero (Wake-on-LAN, recordatorios, alertas)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
