@@ -56,9 +56,13 @@ _The computer name, the city and the song being played are masked in the screens
 
 ### Telegram
 
-| Phone bot (`/estado`, `/prender`, `/ram`) | PC bot (OpenCode) |
-|---|---|
-| ![Phone bot (`/estado`, `/prender`, `/ram`)](docs/img/telegram-servidor.png) | ![PC bot (OpenCode)](docs/img/telegram-opencode.png) |
+<table>
+<tr><th>Phone bot (`/estado`, `/prender`, `/ram`)</th><th>PC bot (OpenCode)</th></tr>
+<tr>
+<td valign="top"><img src="docs/img/telegram-servidor.png" alt="Phone bot (/estado, /prender, /ram)"></td>
+<td valign="top"><img src="docs/img/telegram-opencode.png" alt="PC bot (OpenCode)"></td>
+</tr>
+</table>
 
 _The chats are cropped to show only the messages._
 

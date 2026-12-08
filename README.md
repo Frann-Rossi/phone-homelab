@@ -54,9 +54,13 @@ _En las capturas se tapó el nombre del equipo, la ciudad y la canción en repro
 
 ### Telegram
 
-| Bot del celular (`/estado`, `/prender`, `/ram`) | Bot de la PC (OpenCode) |
-|---|---|
-| ![Bot del celular (`/estado`, `/prender`, `/ram`)](docs/img/telegram-servidor.png) | ![Bot de la PC (OpenCode)](docs/img/telegram-opencode.png) |
+<table>
+<tr><th>Bot del celular (`/estado`, `/prender`, `/ram`)</th><th>Bot de la PC (OpenCode)</th></tr>
+<tr>
+<td valign="top"><img src="docs/img/telegram-servidor.png" alt="Bot del celular (/estado, /prender, /ram)"></td>
+<td valign="top"><img src="docs/img/telegram-opencode.png" alt="Bot de la PC (OpenCode)"></td>
+</tr>
+</table>
 
 _Los chats se recortaron para mostrar solo los mensajes._
 
