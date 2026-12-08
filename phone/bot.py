@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bot de Telegram del celular: estado, encender/apagar/suspender la PC. Solo responde a su dueno."""
-import datetime, fcntl, hashlib, http.client, json, os, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
+import datetime, fcntl, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
 
 DIR = os.path.dirname(os.path.abspath(__file__))   # la carpeta donde esta el bot (config, token, logs)
 with open(os.path.join(DIR, "config.json")) as f:
@@ -251,6 +251,182 @@ def handle_callback(cq):
     run_action(parts[1])
 
 
+# ---------------------------------------------------------------- recordatorios
+# /recordar HH:MM texto | en 45m texto | manana HH:MM texto | todos los dias HH:MM texto | DD/MM HH:MM texto
+# Se guardan en recordatorios.json (sobreviven a reinicios). No usan ningun modelo: no gastan tokens.
+REM_FILE = os.path.join(DIR, "recordatorios.json")
+REM_LOCK = threading.Lock()
+REM_MAX = 50
+DIAS = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"]
+REM_USO = ("Uso:\n/recordar 17:30 llamar al banco\n/recordar en 45m sacar la ropa\n/recordar en 1h30m reunion\n"
+           "/recordar manana 9:00 pagar la luz\n/recordar 25/12 20:00 cena\n/recordar todos los dias 8:00 tomar la pastilla\n\n"
+           "/recordatorios - ver los pendientes\n/olvidar N - borrar el numero N (o /olvidar todos)")
+
+
+def rem_load():
+    try:
+        with open(REM_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def rem_save(items):
+    tmp = REM_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(items, f)
+    os.replace(tmp, REM_FILE)
+
+
+def rem_when(ts):
+    t = time.localtime(ts)
+    return "%s %02d/%02d %02d:%02d" % (DIAS[t.tm_wday], t.tm_mday, t.tm_mon, t.tm_hour, t.tm_min)
+
+
+def parse_remind(arg, now=None):
+    """Devuelve (timestamp, texto, repeticion). Lanza ValueError con un mensaje si no se entiende."""
+    now = time.time() if now is None else now
+    a = " ".join(arg.split())
+    nowdt = datetime.datetime.fromtimestamp(now)
+
+    def hm(h, m):
+        h, m = int(h), int(m)
+        if h > 23 or m > 59:
+            raise ValueError("Esa hora no existe: %02d:%02d" % (h, m))
+        return h, m
+
+    m = re.match(r"^en\s+((?:\d+\s*(?:minutos?|min|m|horas?|hs|h|dias?|d)(?![a-z])\s*)+)(.+)$", a, re.I)
+    if m:
+        secs = 0
+        for n, u in re.findall(r"(\d+)\s*(minutos?|min|m|horas?|hs|h|dias?|d)(?![a-z])", m.group(1), re.I):
+            u = u.lower()
+            secs += int(n) * (60 if u[0] == "m" else 3600 if u[0] == "h" else 86400)
+        if secs < 60 or secs > 365 * 86400:
+            raise ValueError("El plazo tiene que estar entre 1 minuto y 1 anio.")
+        return now + secs, m.group(2).strip(), None
+
+    m = re.match(r"^(?:todos los d[ií]as|diario)\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
+    if m:
+        h, mi = hm(m.group(1), m.group(2))
+        dt = nowdt.replace(hour=h, minute=mi, second=0, microsecond=0)
+        if dt.timestamp() <= now:
+            dt += datetime.timedelta(days=1)
+        return dt.timestamp(), m.group(3).strip(), "daily"
+
+    m = re.match(r"^ma[nñ]ana\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
+    if m:
+        h, mi = hm(m.group(1), m.group(2))
+        dt = (nowdt + datetime.timedelta(days=1)).replace(hour=h, minute=mi, second=0, microsecond=0)
+        return dt.timestamp(), m.group(3).strip(), None
+
+    m = re.match(r"^(\d{1,2})/(\d{1,2})\s+(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
+    if m:
+        h, mi = hm(m.group(3), m.group(4))
+        try:
+            dt = datetime.datetime(nowdt.year, int(m.group(2)), int(m.group(1)), h, mi)
+            if dt.timestamp() <= now:
+                dt = dt.replace(year=nowdt.year + 1)
+        except ValueError:
+            raise ValueError("Esa fecha no existe: %s/%s" % (m.group(1), m.group(2)))
+        return dt.timestamp(), m.group(5).strip(), None
+
+    m = re.match(r"^(\d{1,2})[:.](\d{2})\s*(?:hs?)?\s+(.+)$", a, re.I)
+    if m:
+        h, mi = hm(m.group(1), m.group(2))
+        dt = nowdt.replace(hour=h, minute=mi, second=0, microsecond=0)
+        if dt.timestamp() <= now:          # la hora de hoy ya paso: va para manana
+            dt += datetime.timedelta(days=1)
+        return dt.timestamp(), m.group(3).strip(), None
+
+    raise ValueError("No entendi la hora.\n\n" + REM_USO)
+
+
+def cmd_recordar(arg):
+    if not arg:
+        send(REM_USO)
+        return
+    try:
+        ts, texto, rep = parse_remind(arg)
+    except ValueError as e:
+        send(str(e))
+        return
+    texto = texto[:300]
+    with REM_LOCK:
+        items = rem_load()
+        if len(items) >= REM_MAX:
+            send("Ya hay %d recordatorios. Borra alguno con /olvidar N." % len(items))
+            return
+        nid = max([r["id"] for r in items] + [0]) + 1
+        items.append({"id": nid, "ts": ts, "text": texto, "repeat": rep})
+        rem_save(items)
+    log("recordatorio #%d creado para %s%s" % (nid, rem_when(ts), " (diario)" if rep else ""))
+    send("Listo (#%d): te aviso %s%s:\n%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto))
+
+
+def cmd_recordatorios():
+    with REM_LOCK:
+        items = sorted(rem_load(), key=lambda r: r["ts"])
+    if not items:
+        send("No hay recordatorios pendientes.")
+        return
+    send("Recordatorios pendientes:\n" + "\n".join(
+        "#%d  %s%s - %s" % (r["id"], rem_when(r["ts"]), " (diario)" if r.get("repeat") else "", r["text"]) for r in items))
+
+
+def cmd_olvidar(arg):
+    arg = arg.strip().lower()
+    with REM_LOCK:
+        items = rem_load()
+        if arg in ("todos", "todo"):
+            n = len(items)
+            rem_save([])
+            send("Borre %d recordatorio(s)." % n)
+            return
+        if not arg.isdigit():
+            send("Uso: /olvidar N (el numero que muestra /recordatorios) o /olvidar todos")
+            return
+        keep = [r for r in items if r["id"] != int(arg)]
+        if len(keep) == len(items):
+            send("No hay un recordatorio #%s. Mira /recordatorios." % arg)
+            return
+        rem_save(keep)
+    send("Borrado el recordatorio #%s." % arg)
+
+
+def reminders_loop():
+    while True:
+        try:
+            now = time.time()
+            with REM_LOCK:
+                vencidos = [dict(r) for r in rem_load() if r["ts"] <= now]
+            for r in vencidos:
+                msg = "Recordatorio: %s" % r["text"]
+                if now - r["ts"] > 300:
+                    msg += "\n(Era para %s; el bot estaba apagado o sin red.)" % rem_when(r["ts"])
+                try:
+                    api("sendMessage", chat_id=OWNER, text=msg)
+                except Exception as e:
+                    log("recordatorio #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
+                    continue
+                with REM_LOCK:                 # recien ahora se borra o se reprograma
+                    items = rem_load()
+                    for x in list(items):
+                        if x["id"] == r["id"]:
+                            if x.get("repeat") == "daily":
+                                dt = datetime.datetime.fromtimestamp(x["ts"])
+                                while dt.timestamp() <= time.time():
+                                    dt += datetime.timedelta(days=1)
+                                x["ts"] = dt.timestamp()
+                            else:
+                                items.remove(x)
+                    rem_save(items)
+                log("recordatorio #%s enviado" % r["id"])
+        except Exception as e:
+            log("reminders_loop error:", e)
+        time.sleep(15)
+
+
 def handle(msg):
     global wake_active, last_wake
     if not msg:
@@ -266,7 +442,8 @@ def handle(msg):
     if cmd in ("/start", "/ayuda", "/help"):
         send("Comandos:\n/estado - estado del celular y de la PC\n/pc - la PC esta prendida?\n"
              "/prender - enciende la PC (Wake-on-LAN)\n/apagar - apaga la PC (60 s, con confirmacion)\n"
-             "/suspender - suspende la PC (con confirmacion)\n/cancelar - cancela un apagado en curso\n/ram - libera la memoria en cache de la PC")
+             "/suspender - suspende la PC (con confirmacion)\n/cancelar - cancela un apagado en curso\n/ram - libera la memoria en cache de la PC\n"
+             "/recordar - te avisa algo a una hora (ej: /recordar 17:30 llamar)\n/recordatorios - ver los pendientes\n/olvidar N - borrar uno")
     elif cmd == "/estado":
         send(status_text())
     elif cmd == "/pc":
@@ -300,6 +477,12 @@ def handle(msg):
             except Exception as e:
                 log("ram error:", e)
                 send("No pude enviar la orden a la PC: %s" % e)
+    elif cmd == "/recordar":
+        cmd_recordar(text.partition(" ")[2])
+    elif cmd == "/recordatorios":
+        cmd_recordatorios()
+    elif cmd == "/olvidar":
+        cmd_olvidar(text.partition(" ")[2])
     elif cmd == "/cancelar":
         try:
             trigger("bot_cancelar")
@@ -383,6 +566,9 @@ def main():
             {"command": "suspender", "description": "Suspender la PC (con confirmacion)"},
             {"command": "cancelar", "description": "Cancelar un apagado en curso"},
             {"command": "ram", "description": "Liberar RAM en cache de la PC"},
+            {"command": "recordar", "description": "Avisarme algo a una hora"},
+            {"command": "recordatorios", "description": "Ver recordatorios pendientes"},
+            {"command": "olvidar", "description": "Borrar un recordatorio"},
             {"command": "ayuda", "description": "Lista de comandos"}])
     except Exception as e:
         log("setMyCommands error:", e)
@@ -396,6 +582,7 @@ def main():
     with open(stamp, "w") as f:
         f.write(str(time.time()))
     threading.Thread(target=monitor, daemon=True).start()
+    threading.Thread(target=reminders_loop, daemon=True).start()
     offset = None
     while True:
         try:

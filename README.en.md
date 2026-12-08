@@ -30,7 +30,7 @@ flowchart LR
 
 | Piece | Runs on | What it does |
 |---|---|---|
-| `phone/bot.py` | phone (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram`, disk/RAM/battery alerts, notice when the PC changes state |
+| `phone/bot.py` | phone (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram /recordar /recordatorios /olvidar`, disk/RAM/battery alerts, notice when the PC changes state |
 | `phone/run.sh`, `start-services.sh` | phone | watchdog that keeps `sshd` and the bot alive; starts with Termux:Boot |
 | `phonebox/` | PC (PhoneBox agent) | shortcuts and rules that receive the bot's commands through a webhook |
 | `pc/bot.js`, `pc/office.js` | PC | second bot: sends requests to OpenCode; `/nuevo /parar /estado /modelo /limpiar` (`/modelo` offers the available models as buttons; it also accepts images (with a vision-capable model) and almost any file (text, CSV, JSON, code, Word/Excel/PowerPoint converted to text, PDF…); they are kept in `imagenes/` and `archivos/` (with no request text they are only saved, no tokens spent)) |
@@ -39,7 +39,7 @@ flowchart LR
 | `pc/setup-ram-task.ps1` | PC (admin) | elevated task that empties the *standby* list with RAMMap |
 | `pc/toggle-audio.ps1` | PC | switches headphones ↔ speakers (panel button) |
 
-(The bot commands are in Spanish: *estado* = status, *prender* = power on, *apagar* = shut down, *suspender* = suspend, *cancelar* = cancel,
+(The bot commands are in Spanish: *estado* = status, *prender* = power on, *apagar* = shut down, *suspender* = suspend, *cancelar* = cancel, *recordar* = remind (reminders with no AI model, so no tokens), *olvidar* = forget,
 *nuevo* = new session, *parar* = stop, *modelo* = model, *limpiar* = clean up.)
 
 ## Screenshots
