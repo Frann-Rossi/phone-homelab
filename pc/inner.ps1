@@ -2,7 +2,7 @@
 # Ejecuta "opencode run", con tiempo limite y cancelacion por archivo.
 param(
   [string]$Work, [string]$Exe, [string]$PromptFile, [string]$Cont, [string]$Model,
-  [int]$Timeout, [string]$Out, [string]$StopFile, [string]$Mode = 'run'
+  [int]$Timeout, [string]$Out, [string]$StopFile, [string]$Mode = 'run', [string]$Attach = 'none'
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $Work
@@ -19,6 +19,7 @@ if ($Mode -eq 'models') {
   $a = 'run'
   if ($Cont -eq '1') { $a += ' --continue' }
   if ($Model -and $Model -ne 'default' -and $Model -ne '-') { $a += ' --model ' + $Model }
+  if ($Attach -and $Attach -ne 'none') { $a += ' --file "' + $Attach + '"' }
   $a += ' --auto "' + $esc + '"'
 }
 

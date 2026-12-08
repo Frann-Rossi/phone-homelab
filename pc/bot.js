@@ -51,7 +51,7 @@ const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\
 // ---- ejecución de un pedido en OpenCode (cuenta limitada) ----
 let job = null; // { id, stopFile }
 
-function runJob(prompt, mode = 'run') {
+function runJob(prompt, mode = 'run', attach = '') {
   return new Promise((resolve) => {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const id = Date.now().toString(36);
@@ -62,7 +62,7 @@ function runJob(prompt, mode = 'run') {
     job = { id, stopFile };
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DIR, 'run-as-bot.ps1'),
       '-PromptFile', promptFile, '-Cont', state.cont ? '1' : '0', '-Model', state.model || 'default',
-      '-Timeout', String(mode === 'models' ? 60 : CFG.timeout_sec), '-Out', out, '-StopFile', stopFile, '-Mode', mode];
+      '-Timeout', String(mode === 'models' ? 60 : CFG.timeout_sec), '-Out', out, '-StopFile', stopFile, '-Mode', mode, '-Attach', attach || 'none'];
     const ps = CFG.pwsh;
     const child = cp.spawn(ps, args, { windowsHide: true, stdio: 'ignore' });
     child.on('exit', () => {
@@ -71,20 +71,46 @@ function runJob(prompt, mode = 'run') {
       texto = stripAnsi(rd(out)).trim();
       err = stripAnsi(rd(out + '.err')).trim();
       status = rd(out + '.status').trim();
-      for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile]) { try { fs.unlinkSync(f); } catch {} }
+      for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile, ...(attach ? [attach] : [])]) { try { fs.unlinkSync(f); } catch {} }
       job = null;
       resolve({ texto, err, status });
     });
   });
 }
 
-async function handleMessage(text) {
+// ---- imágenes: se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
+function imageOf(msg) {
+  if (msg.photo && msg.photo.length) { const p = msg.photo[msg.photo.length - 1]; return { file_id: p.file_id, size: p.file_size }; }
+  if (msg.document && /^image\//.test(msg.document.mime_type || '')) return { file_id: msg.document.file_id, size: msg.document.file_size };
+  return null;
+}
+
+async function handleImage(img, caption) {
+  if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
+  if (img.size && img.size > 10e6) { await send('La imagen es demasiado grande (máximo 10 MB).'); return; }
+  let file;
+  try {
+    const info = await api('getFile', { file_id: img.file_id });
+    const ext = (path.extname(info.file_path || '') || '.jpg').toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) { await send('Solo puedo leer imágenes JPG, PNG, WEBP o GIF.'); return; }
+    const r = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    fs.mkdirSync(WORK_BOT, { recursive: true });
+    file = path.join(WORK_BOT, `img-${Date.now().toString(36)}${ext}`);
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+  } catch (e) { log('imagen error:', e.message); await send('No pude descargar la imagen.'); return; }
+  log('imagen recibida:', fs.statSync(file).size, 'bytes');
+  if (!state.model || /big-pickle/.test(state.model)) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
+  await handleMessage(caption || 'Describí esta imagen.', file);
+}
+
+async function handleMessage(text, attach = '') {
   if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
   const typing = setInterval(() => api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {}), 4000);
   api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {});
   log('pedido:', text.length, 'caracteres');
   const t0 = Date.now();
-  const { texto, err, status } = await runJob(text);
+  const { texto, err, status } = await runJob(text, 'run', attach);
   clearInterval(typing);
   const seg = Math.round((Date.now() - t0) / 1000);
   log('listo:', status || '-', seg + 's', 'salida', texto.length);
@@ -192,7 +218,9 @@ async function handleCallback(cq) {
 
 async function handle(msg) {
   if (!msg || !msg.from || msg.from.id !== CFG.owner_id) { log('ignorado: usuario', msg && msg.from && msg.from.id); return; }
-  const text = (msg.text || '').trim();
+  const img = imageOf(msg);
+  const text = (msg.text || msg.caption || '').trim();
+  if (img) { await handleImage(img, text); return; }
   if (!text) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
