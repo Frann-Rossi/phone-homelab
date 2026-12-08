@@ -33,7 +33,7 @@ flowchart LR
 | `phone/bot.py` | phone (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram /recordar /recordatorios /olvidar`, disk/RAM/battery alerts, notice when the PC changes state |
 | `phone/run.sh`, `start-services.sh` | phone | watchdog that keeps `sshd` and the bot alive; starts with Termux:Boot |
 | `phonebox/` | PC (PhoneBox agent) | shortcuts and rules that receive the bot's commands through a webhook |
-| `pc/bot.js`, `pc/office.js`, `pc/util.js` | PC | second bot: sends requests to OpenCode; `/nuevo /parar /estado /modelo /limpiar /sesiones` (`/modelo` offers the available models as buttons; it also accepts images (with a vision-capable model) and almost any file (text, CSV, JSON, code, Word/Excel/PowerPoint converted to text, PDF…); they are kept in `imagenes/` and `archivos/` (with no request text they are only saved, no tokens spent)) |
+| `pc/bot.js`, `pc/office.js`, `pc/util.js` | PC | second bot: sends requests to OpenCode; `/nuevo /parar /estado /modelo /limpiar /sesiones` (`/sesiones` lists the bot sessions and lets you delete one or all) (`/modelo` offers the available models as buttons; it also accepts images (with a vision-capable model) and almost any file (text, CSV, JSON, code, Word/Excel/PowerPoint converted to text, PDF…); they are kept in `imagenes/` and `archivos/` (with no request text they are only saved, no tokens spent)) |
 | `pc/run-as-bot.ps1`, `inner.ps1` | PC | launch OpenCode with the limited account, with a time limit and cancellation |
 | `pc/setup-limited-account.ps1` | PC (admin) | creates the account and the NTFS permissions |
 | `pc/setup-ram-task.ps1` | PC (admin) | elevated task that empties the *standby* list with RAMMap |
