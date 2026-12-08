@@ -479,6 +479,18 @@ def natural_remind(text, now=None):
     periodo = periodo.group(1) if periodo else ""
     diario = bool(take(r"\b(?:todos\s+los\s+dias|cada\s+dia|diariamente|diario)\b"))
 
+    # aviso previo: "avisame un rato antes" (30 min) o "avisame 1 hora antes" / "con 15 minutos de anticipacion"
+    pre = None
+    if take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:un\s+rato|un\s+poco)\s+antes\b"):
+        pre = 30
+    else:
+        m = take(r"\b(?:y\s+)?(?:avisame\s+|avisarme\s+)?(?:con\s+)?(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\s+(?:antes|de\s+anticipacion)\b")
+        if m:
+            cant = {"un": 1, "una": 1, "media": 0.5}.get(m.group(1)) or int(m.group(1))
+            pre = int(cant * (1 if m.group(2)[0] == "m" else 60 if m.group(2)[0] == "h" else 1440))
+            if not 1 <= pre <= 7 * 1440:
+                raise ValueError("El aviso previo tiene que estar entre 1 minuto y 7 dias.")
+
     rel = take(r"\b(?:en|dentro\s+de)\s+(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\b")
     mins = None
     fecha = None            # ("manana",) | ("hoy",) | (dia, mes)
@@ -557,27 +569,39 @@ def natural_remind(text, now=None):
         else:
             canon = "%s %s" % (hora, cuerpo)
     parse_remind(canon, now)            # valida (hora o fecha imposibles) antes de devolverlo
-    return canon
+    return ("antes=%d " % pre + canon) if pre else canon
 
 
 def crear_recordatorio(arg):
     """Crea un recordatorio a partir del formato de /recordar. Devuelve (creado, mensaje para el usuario)."""
     if not arg:
         return False, REM_USO
+    pre = 0
+    m = re.match(r"^antes=(\d{1,5})\s+(.+)$", arg)             # aviso previo: "antes=30 11/12 10:00 texto"
+    if m:
+        pre, arg = int(m.group(1)), m.group(2)
     try:
         ts, texto, rep = parse_remind(arg)
     except ValueError as e:
         return False, str(e)
     texto = texto[:300]
+    nota = ""
+    if pre and ts - pre * 60 <= time.time():
+        pre, nota = 0, "\n(El aviso previo ya habria pasado: solo te aviso a la hora.)"
     with REM_LOCK:
         items = rem_load()
         if len(items) >= REM_MAX:
             return False, "Ya hay %d recordatorios. Borra alguno con /olvidar N." % len(items)
         nid = max([r["id"] for r in items] + [0]) + 1
-        items.append({"id": nid, "ts": ts, "text": texto, "repeat": rep})
+        item = {"id": nid, "ts": ts, "text": texto, "repeat": rep}
+        if pre:
+            item["pre"], item["pre_sent"] = pre, False
+        items.append(item)
         rem_save(items)
-    log("recordatorio #%d creado para %s%s" % (nid, rem_when(ts), " (diario)" if rep else ""))
-    return True, "Listo (#%d): te aviso %s%s:\n%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto)
+    log("recordatorio #%d creado para %s%s%s" % (nid, rem_when(ts), " (diario)" if rep else "", " con aviso previo de %d min" % pre if pre else ""))
+    if pre:
+        nota = "\nAviso previo: %s (%d min antes)" % (rem_when(ts - pre * 60), pre)
+    return True, "Listo (#%d): te aviso %s%s:\n%s%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto, nota)
 
 
 def cmd_recordar(arg):
@@ -618,7 +642,8 @@ def cmd_recordatorios():
                  "callback_data": "r1:%d:%d" % (r["id"], int(r["ts"]))}] for r in items]
     botones.append([{"text": "Borrar todos (%d)" % len(items), "callback_data": "rall"}, {"text": "Cerrar", "callback_data": "no"}])
     send("Recordatorios pendientes (toca uno para borrarlo):\n" + "\n".join(
-        "#%d  %s%s - %s" % (r["id"], rem_when(r["ts"]), " (diario)" if r.get("repeat") else "", r["text"]) for r in items),
+        "#%d  %s%s - %s%s" % (r["id"], rem_when(r["ts"]), " (diario)" if r.get("repeat") else "", r["text"],
+                               " [aviso %d min antes]" % r["pre"] if r.get("pre") else "") for r in items),
         markup={"inline_keyboard": botones})
 
 
@@ -659,6 +684,22 @@ def reminders_loop():
         try:
             now = time.time()
             with REM_LOCK:
+                previos = [dict(r) for r in rem_load()
+                           if r.get("pre") and not r.get("pre_sent") and r["ts"] - r["pre"] * 60 <= now < r["ts"]]
+            for r in previos:                  # aviso previo ("falta poco"): una sola vez por recordatorio
+                try:
+                    api("sendMessage", chat_id=OWNER, text="Falta poco (%s): %s\n(Es para %s)" % (fmt_dur(r["ts"] - now), r["text"], rem_when(r["ts"])))
+                except Exception as e:
+                    log("aviso previo #%s: no se pudo enviar, reintento (%s)" % (r["id"], e))
+                    continue
+                with REM_LOCK:
+                    items = rem_load()
+                    for x in items:
+                        if x["id"] == r["id"] and x["ts"] == r["ts"]:
+                            x["pre_sent"] = True
+                    rem_save(items)
+                log("aviso previo #%s enviado" % r["id"])
+            with REM_LOCK:
                 vencidos = [dict(r) for r in rem_load() if r["ts"] <= now]
             for r in vencidos:
                 msg = "Recordatorio: %s" % r["text"]
@@ -678,6 +719,7 @@ def reminders_loop():
                                 while dt.timestamp() <= time.time():
                                     dt += datetime.timedelta(days=1)
                                 x["ts"] = dt.timestamp()
+                                x["pre_sent"] = False            # el aviso previo vuelve a valer para el dia siguiente
                             else:
                                 items.remove(x)
                     rem_save(items)

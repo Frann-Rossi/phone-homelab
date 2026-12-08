@@ -122,6 +122,10 @@ class LenguajeNatural(unittest.TestCase):
         ("recordame a las 12 de la noche apagar todo", "00:00 apagar todo"),
         ("recordame al mediodia comer", "12:00 comer"),
         ("Crea un recordatorio para el viernes 11/12 a las 10 am para inscripción de finales", "11/12 10:00 inscripción de finales"),
+        ("hace un recordatorio para el 11/12 a las 10 am para inscripción de finales y avisame un rato antes", "antes=30 11/12 10:00 inscripción de finales"),
+        ("recordame mañana a las 9 pagar la luz, avisame 1 hora antes", "antes=60 manana 09:00 pagar la luz"),
+        ("recordame el viernes a las 10 am inscripción de finales con 15 minutos de anticipación", "antes=15 11/12 10:00 inscripción de finales"),
+        ("recordame mañana a las 9 reunion y avisame media hora antes", "antes=30 manana 09:00 reunion"),
     ]
 
     def test_frases_validas(self):
@@ -319,6 +323,59 @@ class Recordatorios(unittest.TestCase):
         with mock.patch.object(bot, "api", lambda m, **p: None), mock.patch.object(bot, "send", lambda t, markup=None: None):
             bot.handle_callback(cq)
         self.assertEqual(len(bot.rem_load()), 3)
+
+    def test_aviso_previo_se_envia_una_sola_vez(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now + 20 * 60, "text": "inscripcion", "repeat": None, "pre": 30, "pre_sent": False}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(len(self.enviados), 1)
+        self.assertIn("Falta poco", self.enviados[0])
+        self.assertIn("inscripcion", self.enviados[0])
+        self.assertTrue(bot.rem_load()[0]["pre_sent"])                      # el recordatorio sigue pendiente
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(len(self.enviados), 1)                             # no se repite
+
+    def test_aviso_previo_no_antes_de_tiempo(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now + 3 * 3600, "text": "x", "repeat": None, "pre": 30, "pre_sent": False}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(self.enviados, [])
+
+    def test_aviso_previo_si_falla_la_red_se_reintenta(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now + 20 * 60, "text": "x", "repeat": None, "pre": 30, "pre_sent": False}])
+
+        def falla(m, **p):
+            raise OSError("sin red")
+        self._corre_un_ciclo(falla)
+        self.assertFalse(bot.rem_load()[0]["pre_sent"])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_si_el_bot_estaba_apagado_no_manda_aviso_previo_viejo(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now - 60, "text": "x", "repeat": None, "pre": 30, "pre_sent": False}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertEqual(len(self.enviados), 1)
+        self.assertTrue(self.enviados[0].startswith("Recordatorio:"))       # solo el recordatorio, sin "Falta poco"
+
+    def test_diario_con_aviso_previo_lo_rearma(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now - 5, "text": "d", "repeat": "daily", "pre": 30, "pre_sent": True}])
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        self.assertFalse(bot.rem_load()[0]["pre_sent"])
+
+    def test_crear_con_aviso_previo(self):
+        ok, msg = bot.crear_recordatorio("antes=30 en 3h inscripcion")
+        self.assertTrue(ok)
+        self.assertIn("Aviso previo", msg)
+        self.assertEqual(bot.rem_load()[0]["pre"], 30)
+
+    def test_aviso_previo_que_ya_paso_se_descarta_y_avisa(self):
+        ok, msg = bot.crear_recordatorio("antes=60 en 10m algo")
+        self.assertTrue(ok)
+        self.assertIn("solo te aviso a la hora", msg)
+        self.assertNotIn("pre", bot.rem_load()[0])
 
     def test_tope_de_recordatorios(self):
         bot.rem_save([{"id": i, "ts": time.time() + 3600, "text": "x", "repeat": None}
