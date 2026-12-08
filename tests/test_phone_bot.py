@@ -464,5 +464,44 @@ class ServidorLinux(unittest.TestCase):
         self.assertGreater(bot.boot_seconds(), 0)
 
 
+def _archivos(carpetas, ext):
+    for c in carpetas:
+        for nombre in sorted(os.listdir(os.path.join(ROOT, c))):
+            if nombre.endswith(ext):
+                yield os.path.join(ROOT, c, nombre)
+
+
+class ScriptsSintaxis(unittest.TestCase):
+    """Todos los scripts del repo (no solo install.sh) tienen sintaxis valida y los finales de linea correctos."""
+
+    def test_scripts_sh_sin_crlf(self):
+        """Un .sh con CRLF falla en Termux/Linux ("/bin/sh^M: bad interpreter")."""
+        for ruta in _archivos(["phone", "server-linux"], ".sh"):
+            with open(ruta, "rb") as f:
+                self.assertNotIn(b"\r\n", f.read(), os.path.basename(ruta))
+
+    def test_scripts_sh_con_sintaxis_valida(self):
+        try:
+            ok = shutil.which("bash") and subprocess.run(["bash", "-c", "true"], capture_output=True).returncode == 0
+        except OSError:
+            ok = False
+        if not ok:
+            self.skipTest("no hay un bash que funcione")
+        for ruta in _archivos(["phone", "server-linux"], ".sh"):
+            r = subprocess.run(["bash", "-n", ruta], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "%s: %s" % (os.path.basename(ruta), r.stderr))
+
+    def test_scripts_ps1_con_sintaxis_valida(self):
+        ps = shutil.which("pwsh") or shutil.which("powershell")
+        if not ps:
+            self.skipTest("no hay PowerShell")
+        for ruta in _archivos(["pc", "server-windows"], ".ps1"):
+            codigo = ("$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:RUTA_PS1,[ref]$null,[ref]$e);"
+                      "if($e){$e|%{$_.Message};exit 1}")
+            r = subprocess.run([ps, "-NoProfile", "-Command", codigo],
+                               capture_output=True, text=True, env=dict(os.environ, RUTA_PS1=ruta))
+            self.assertEqual(r.returncode, 0, "%s: %s" % (os.path.basename(ruta), r.stdout + r.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()
