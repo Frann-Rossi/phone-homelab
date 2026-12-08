@@ -57,7 +57,7 @@ _The computer name, the city and the song being played are masked in the screens
 ### Telegram
 
 <table>
-<tr><th>Phone bot (`/estado`, `/prender`, `/ram`)</th><th>PC bot (OpenCode)</th></tr>
+<tr><th>Phone bot (<code>/estado</code>, <code>/prender</code>, <code>/ram</code>)</th><th>PC bot (OpenCode)</th></tr>
 <tr>
 <td valign="top"><img src="docs/img/telegram-servidor.png" alt="Phone bot (/estado, /prender, /ram)"></td>
 <td valign="top"><img src="docs/img/telegram-opencode.png" alt="PC bot (OpenCode)"></td>

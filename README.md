@@ -55,7 +55,7 @@ _En las capturas se tapó el nombre del equipo, la ciudad y la canción en repro
 ### Telegram
 
 <table>
-<tr><th>Bot del celular (`/estado`, `/prender`, `/ram`)</th><th>Bot de la PC (OpenCode)</th></tr>
+<tr><th>Bot del celular (<code>/estado</code>, <code>/prender</code>, <code>/ram</code>)</th><th>Bot de la PC (OpenCode)</th></tr>
 <tr>
 <td valign="top"><img src="docs/img/telegram-servidor.png" alt="Bot del celular (/estado, /prender, /ram)"></td>
 <td valign="top"><img src="docs/img/telegram-opencode.png" alt="Bot de la PC (OpenCode)"></td>
