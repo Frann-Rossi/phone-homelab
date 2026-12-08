@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio } = require('../pc/util.js');
+const { limpio, parseSesiones } = require('../pc/util.js');
 
 test('limpio: quita espacios, acentos y símbolos', () => {
   assert.strictEqual(limpio('Libro de Diciembre áé (1)'), 'Libro_de_Diciembre_ae_1');
@@ -41,4 +41,18 @@ test('ningún archivo trackeado parece contener un token de Telegram', () => {
     }
   };
   revisar(root);
+});
+
+test('parseSesiones: lee id, título y fecha corta; ignora lo que no es una sesión', () => {
+  const salida = 'ses_da83e3332ffeff9p4R\tRecordatorio inscripción de finales\t8/12/2026, 8:14:08 p.m.\r\n' +
+    'ruido que no es una sesión\r\n' +
+    'ses_da8bcb257ffe072Jms\tSuma de montos\t8/12/2026, 5:09:15 p.m.\r\n';
+  assert.deepStrictEqual(parseSesiones(salida), [
+    { id: 'ses_da83e3332ffeff9p4R', title: 'Recordatorio inscripción de finales', fecha: '8/12 8:14 p.m.' },
+    { id: 'ses_da8bcb257ffe072Jms', title: 'Suma de montos', fecha: '8/12 5:09 p.m.' }]);
+});
+
+test('parseSesiones: salida vacía o con basura da lista vacía', () => {
+  assert.deepStrictEqual(parseSesiones(''), []);
+  assert.deepStrictEqual(parseSesiones('Error: algo\n'), []);
 });

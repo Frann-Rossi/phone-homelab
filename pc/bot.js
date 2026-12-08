@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText } = require('./office.js');
-const { limpio } = require('./util.js');
+const { limpio, parseSesiones } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -64,6 +64,7 @@ const NO_LEE_SESIONES = 'No pude leer las sesiones de OpenCode.';
 
 // ---- ejecución de un pedido en OpenCode (cuenta limitada) ----
 let job = null; // { id, stopFile }
+const MODOS_CONSULTA = ['models', 'sessions', 'session-delete'];     // no llaman al modelo: son consultas rápidas a OpenCode
 
 function runJob(prompt, mode = 'run', attach = '') {
   return new Promise((resolve) => {
@@ -76,18 +77,23 @@ function runJob(prompt, mode = 'run', attach = '') {
     job = { id, stopFile };
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DIR, 'run-as-bot.ps1'),
       '-PromptFile', promptFile, '-Cont', state.cont ? '1' : '0', '-Model', state.model || 'default',
-      '-Timeout', String(mode === 'models' ? 60 : CFG.timeout_sec), '-Out', out, '-StopFile', stopFile, '-Mode', mode, '-Attach', attach || 'none'];
+      '-Timeout', String(MODOS_CONSULTA.includes(mode) ? 90 : CFG.timeout_sec), '-Out', out, '-StopFile', stopFile, '-Mode', mode, '-Attach', attach || 'none'];
     const ps = CFG.pwsh;
     const child = cp.spawn(ps, args, { windowsHide: true, stdio: 'ignore' });
-    child.on('exit', () => {
+    let terminado = false;
+    const terminar = (falloLanzar = '') => {            // 'exit' y 'error' pueden llegar los dos: se resuelve una sola vez
+      if (terminado) return;
+      terminado = true;
       const rd = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
       const texto = stripAnsi(rd(out)).trim();
-      const err = stripAnsi(rd(out + '.err')).trim();
+      const err = stripAnsi(rd(out + '.err')).trim() || falloLanzar;
       const status = rd(out + '.status').trim();
       for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile]) { try { fs.unlinkSync(f); } catch {} }
       job = null;
       resolve({ texto, err, status });
-    });
+    };
+    child.on('exit', () => terminar());
+    child.on('error', (e) => { log('no pude lanzar PowerShell:', e.message); terminar('No pude lanzar PowerShell: ' + e.message); });
   });
 }
 
@@ -261,19 +267,19 @@ async function askModel() {
     reply_markup: { inline_keyboard: rows } });
 }
 
-// ---- sesiones de OpenCode creadas por este bot (viven en la carpeta de trabajo); /sesiones las lista y permite borrarlas ----
-const OC_EXE = path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe');
-const mismoDir = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(String(b)).toLowerCase();
-const ocRun = (args) => new Promise((resolve) => {
-  cp.execFile(OC_EXE, args, { cwd: CFG.workdir, timeout: 30000, windowsHide: true }, (err, out) => resolve(err ? null : String(out)));
-});
+// ---- sesiones de OpenCode de la cuenta limitada (las que crea este bot); /sesiones las lista y permite borrarlas ----
+// OpenCode corre como la cuenta limitada, así que sus sesiones viven en SU perfil (la cuenta del dueño no las ve):
+// se listan y se borran con esa misma cuenta, vía inner.ps1 (modos "sessions" y "session-delete").
 async function botSessions() {
-  const out = await ocRun(['session', 'list', '--format', 'json']);
-  if (out === null) return null;
-  try {
-    // solo las de la carpeta de trabajo del bot: nunca las sesiones del dueño en otras carpetas
-    return JSON.parse(out).filter((s) => s && /^ses_\w+$/.test(s.id) && mismoDir(s.directory, CFG.workdir));
-  } catch { return null; }
+  const { texto, err, status } = await runJob('', 'sessions');
+  const l = parseSesiones(texto);
+  return !l.length && (err || !status) ? null : l;        // sin sesiones y con error (o sin terminar) = no se pudo leer; no es lo mismo que "no hay"
+}
+// borra esas sesiones en una sola pasada y confirma volviendo a listar; devuelve cuántas dejaron de existir (null si no se pudo comprobar)
+async function borrarSesiones(ids) {
+  await runJob(ids.join('\n'), 'session-delete');
+  const l = await botSessions();
+  return l === null ? null : ids.filter((id) => !l.some((x) => x.id === id)).length;
 }
 async function askSessions() {
   if (await ocupado()) return;
@@ -281,30 +287,15 @@ async function askSessions() {
   if (l === null) { await send(NO_LEE_SESIONES); return; }
   if (!l.length) { await send('No hay sesiones guardadas del bot. No hay nada que borrar.'); return; }
   const ts = nowSec();
-  l.sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  const info = sesInfo(l.map((x) => x.id));
-  const hora = (ms) => { const d = new Date(ms); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
   const rows = l.slice(0, 20).map((x, i) => {
-    const t = (info[x.id] || '(sin título)').replace(/\s+/g, ' ').slice(0, 30);
-    return [{ text: `🗑 ${i + 1}. ${t} · ${hora(x.updated || x.created || Date.now())}`, callback_data: `s1:${x.id}:${ts}` }];
+    const t = (x.title || '(sin título)').replace(/\s+/g, ' ').slice(0, 30);
+    return [{ text: `🗑 ${i + 1}. ${t} · ${x.fecha}`, callback_data: `s1:${x.id}:${ts}` }];
   });
   rows.push([{ text: `Borrar todas (${l.length})`, callback_data: `sall:${ts}` }, { text: 'Cerrar', callback_data: 'no' }]);
   await api('sendMessage', { chat_id: CFG.owner_id,
     text: `Sesiones de OpenCode creadas por este bot: ${l.length}${l.length > 20 ? ' (se muestran las 20 más recientes)' : ''}.\n` +
-      'Tocá una para borrarla (no se puede deshacer). No toca tus archivos ni tus sesiones de la PC en otras carpetas.',
+      'Tocá una para borrarla (no se puede deshacer). No toca tus archivos ni tus sesiones de OpenCode de la cuenta principal.',
     reply_markup: { inline_keyboard: rows } });
-}
-// títulos de las sesiones: el comando "session list" no los trae, se leen (solo lectura) de la base de datos de OpenCode
-function sesInfo(ids) {
-  const r = {};
-  try {
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(path.join(require('os').homedir(), '.local', 'share', 'opencode', 'opencode.db'), { readOnly: true });
-    const st = db.prepare('select title, slug from session_v2 where id = ?');
-    for (const id of ids) { const row = st.get(id); if (row && (row.title || row.slug)) r[id] = String(row.title || row.slug); }
-    db.close();
-  } catch (e) { log('titulos de sesiones:', e.message); }
-  return r;
 }
 
 // ---- botones: un manejador por tipo (el dato del botón decide cuál) ----
@@ -327,7 +318,7 @@ async function cbSesionBorrar(m1) {
   if (l === null) { await send(NO_LEE_SESIONES); return; }
   // solo se borra si sigue siendo una sesión de la carpeta del bot
   if (!l.some((x) => x.id === m1[1])) { await send('Esa sesión ya no existe.'); await askSessions(); return; }
-  const ok = await ocRun(['session', 'delete', m1[1]]) !== null;
+  const ok = (await borrarSesiones([m1[1]])) === 1;
   log('sesion', m1[1], ok ? 'borrada' : 'fallo');
   state.cont = false; saveState();
   await send(ok ? 'Sesión borrada.' : 'No pude borrar esa sesión.');
@@ -347,8 +338,7 @@ async function cbSesionesTodasBorrar(ms) {
   if (await ocupado()) return;
   const l = await botSessions();
   if (l === null) { await send(NO_LEE_SESIONES); return; }
-  let ok = 0, fail = 0;
-  for (const x of l) { if (await ocRun(['session', 'delete', x.id]) !== null) ok++; else fail++; }
+  const ok = (await borrarSesiones(l.map((x) => x.id))) || 0, fail = l.length - ok;
   state.cont = false; saveState();
   log('sesiones:', ok, 'borradas', fail, 'fallos');
   await send(`Listo: borré ${ok} sesión(es).${fail ? `\nNo pude borrar ${fail}.` : ''}\nLa próxima respuesta empieza una sesión nueva.`);

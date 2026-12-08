@@ -1,5 +1,6 @@
 # Corre DENTRO de la cuenta limitada opencode-bot (Windows PowerShell 5.1).
 # Ejecuta "opencode run", con tiempo limite y cancelacion por archivo.
+# Modos: run (pedido), models (lista de modelos), sessions (lista de sesiones de esta cuenta), session-delete (borra una; el id va en el archivo del pedido)
 param(
   [string]$Work, [string]$Exe, [string]$PromptFile, [string]$Cont, [string]$Model,
   [int]$Timeout, [string]$Out, [string]$StopFile, [string]$Mode = 'run', [string]$Attach = 'none'
@@ -13,8 +14,23 @@ $msg = [IO.File]::ReadAllText($PromptFile, [Text.Encoding]::UTF8)
 $esc = [regex]::Replace($msg, '(\\*)"', '$1$1\"')
 $esc = [regex]::Replace($esc, '(\\+)$', '$1$1')
 
+# Los modos de consulta usan un servicio local de OpenCode con puerto fijo; esta cuenta usa el suyo (28895) y lo para al terminar
+$consultas = @()
 if ($Mode -eq 'models') {
-  $a = 'models'          # solo lista los modelos disponibles para esta cuenta
+  $consultas += 'models'
+} elseif ($Mode -eq 'sessions') {
+  $consultas += 'session list --format table --max-count 100'
+} elseif ($Mode -eq 'session-delete') {
+  $ids = @($msg -split '\s+' | Where-Object { $_ })
+  if (-not $ids.Count) { throw 'no hay sesiones para borrar' }
+  foreach ($id in $ids) {
+    if ($id -notmatch '^ses_\w+$') { throw 'id de sesion invalido' }      # nunca se arma un comando con texto libre
+    $consultas += 'session delete ' + $id
+  }
+}
+
+if ($consultas.Count) {
+  $a = ''
 } else {
   $a = 'run'
   if ($Cont -eq '1') { $a += ' --continue' }
@@ -24,10 +40,10 @@ if ($Mode -eq 'models') {
 }
 
 Remove-Item $StopFile -ErrorAction SilentlyContinue
-if ($Mode -eq 'models') {
-  # "opencode models" usa un servicio local con puerto fijo; esta cuenta usa el suyo (28895) y lo para al terminar
+if ($consultas.Count) {
   $q = '"'
-  $cmdline = '/c "' + $q + $exe + $q + ' service set port 28895 >nul 2>&1 & ' + $q + $exe + $q + ' models & ' + $q + $exe + $q + ' service stop >nul 2>&1"'
+  $cmds = ($consultas | ForEach-Object { $q + $exe + $q + ' ' + $_ }) -join ' & '
+  $cmdline = '/c "' + $q + $exe + $q + ' service set port 28895 >nul 2>&1 & ' + $cmds + ' & ' + $q + $exe + $q + ' service stop >nul 2>&1"'
   $p = Start-Process "$env:SystemRoot\System32\cmd.exe" -ArgumentList $cmdline -NoNewWindow -PassThru -WorkingDirectory $Work `
         -RedirectStandardOutput $Out -RedirectStandardError ($Out + '.err')
 } else {
