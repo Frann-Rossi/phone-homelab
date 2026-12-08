@@ -75,7 +75,7 @@ _Los chats se recortaron para mostrar solo los mensajes._
 
 ## Cómo reproducirlo
 
-Guía paso a paso en [docs/INSTALACION.md](docs/INSTALACION.md). Resumen:
+Guía paso a paso en [docs/INSTALACION.md](docs/INSTALACION.md). Si lo instalás con un asistente de IA (Claude Code, Codex, OpenCode…), pedile que lea primero [AGENTS.md](AGENTS.md): trae el orden, qué preguntar y las reglas de seguridad. Resumen:
 
 1. Celular: depuración USB → Termux + Termux:Boot + Termux:API → SSH → *debloat* opcional.
 2. PC: instalar PhoneBox e importar los atajos y reglas de `phonebox/`.

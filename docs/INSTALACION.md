@@ -71,6 +71,6 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
 1. Instalar Node y OpenCode (`npm i -g` según su documentación); comprobar `opencode run "hola"`.
 2. Crear **otro** bot en @BotFather (un token por programa).
 3. Ejecutar `pc/setup-limited-account.ps1` como administrador (revisá los parámetros primero: `-WorkDir`, `-AppDir`, `-DataDrive`, `-ReadFolders`, `-ToolsDir`) y copiar `pc/inner.ps1` a la carpeta de la aplicación.
-4. Copiar `pc/bot.js`, `pc/run-as-bot.ps1`, `pc/config.example.json` (como `config.json`) a `%USERPROFILE%\tools\pc-opencode-bot\`; guardar el token en `token`.
+4. Copiar `pc/bot.js`, `pc/office.js`, `pc/util.js`, `pc/run-as-bot.ps1`, `pc/config.example.json` (como `config.json`) a `%USERPROFILE%\tools\pc-opencode-bot\`; guardar el token en `token`.
 5. Probar sin Telegram: `node bot.js --test "Decime hola"`. Luego copiar `pc/iniciar-oculto.vbs` a `shell:startup`.
 6. Probar el aislamiento pidiéndole al agente escribir fuera de su carpeta: tiene que fallar.

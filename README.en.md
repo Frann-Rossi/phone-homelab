@@ -84,7 +84,7 @@ Remaining risks (broad read access, internet access, third-party free models) ar
 
 ## How to reproduce it
 
-Step-by-step guide in [docs/INSTALACION.md](docs/INSTALACION.md) (Spanish). Summary:
+Step-by-step guide in [docs/INSTALACION.md](docs/INSTALACION.md) (Spanish). If you set it up with an AI assistant (Claude Code, Codex, OpenCode…), ask it to read [AGENTS.md](AGENTS.md) first: it has the order of work, what to ask you and the safety rules. Summary:
 
 1. Phone: USB debugging → Termux + Termux:Boot + Termux:API → SSH → optional debloat.
 2. PC: install PhoneBox and import the shortcuts and rules from `phonebox/`.
