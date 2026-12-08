@@ -101,7 +101,7 @@ igual que el celular. El bot es el mismo (`phone/bot.py`).
    ```
    powershell -ExecutionPolicy Bypass -File server-windowsinstall.ps1
    ```
-   La primera vez crea `%USERPROFILE%phonebotconfig.json` y se detiene para que lo edites
+   La primera vez crea `%USERPROFILE%phonebotnfig.json` y se detiene para que lo edites
    (ID de Telegram, IP y MAC de la **PC principal**, huella del certificado). Volvé a ejecutarlo: pide los dos tokens sin mostrarlos
    (el archivo queda legible solo para tu usuario), crea la tarea programada `PhoneBot` y pregunta si querés desactivar la suspensión automática.
 3. El bot arranca cuando inicia sesión ese usuario y se reinicia solo si falla. El registro queda en `bot.log`. Para volver a arrancar solo tras un corte de luz hay
