@@ -1,7 +1,7 @@
 """Pruebas del bot del celular (phone/bot.py). Se ejecutan con: python -m unittest discover -s tests -v
 
 El bot lee config.json y token al importarse, así que se copia a una carpeta temporal con datos falsos.
-Usa fcntl: corre en Linux/macOS/Termux (no en Windows).
+Corre en Linux/Termux y en Windows (el bot usa fcntl o msvcrt segun el sistema).
 """
 import datetime
 import importlib.util
@@ -207,8 +207,12 @@ class ServidorLinux(unittest.TestCase):
             self.assertIn(esperado, txt)
 
     def test_install_sh_tiene_sintaxis_valida(self):
-        if not shutil.which("bash"):
-            self.skipTest("no hay bash")
+        try:
+            ok = shutil.which("bash") and subprocess.run(["bash", "-c", "true"], capture_output=True).returncode == 0
+        except OSError:
+            ok = False
+        if not ok:
+            self.skipTest("no hay un bash que funcione")
         r = subprocess.run(["bash", "-n", os.path.join(ROOT, "server-linux", "install.sh")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -217,6 +221,39 @@ class ServidorLinux(unittest.TestCase):
             txt = f.read()
         self.assertIn("read -rs", txt)
         self.assertIn("chmod 600", txt)
+
+    def test_config_de_ejemplo_de_windows(self):
+        with open(os.path.join(ROOT, "server-windows", "config.example.json")) as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["server_name"], "Servidor")
+        self.assertEqual(cfg["log_file"], "bot.log")
+
+    def test_install_ps1_existe_y_no_pone_secretos_en_claro(self):
+        with open(os.path.join(ROOT, "server-windows", "install.ps1"), encoding="utf-8") as f:
+            txt = f.read()
+        self.assertIn("-AsSecureString", txt)       # los tokens se piden sin mostrarlos
+        self.assertIn("icacls", txt)                # y el archivo queda legible solo para el usuario
+        self.assertIn("Register-ScheduledTask", txt)
+
+    def test_log_se_guarda_en_archivo_con_rotacion(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(bot.CFG, {"log_file": "x.log"}), mock.patch.object(bot, "DIR", d):
+            bot.log("hola", "mundo")
+            with open(os.path.join(d, "x.log"), encoding="utf-8") as f:
+                self.assertIn("hola mundo", f.read())
+            with open(os.path.join(d, "x.log"), "w") as f:
+                f.write("x" * 1048577)
+            bot.log("nuevo")
+            self.assertTrue(os.path.exists(os.path.join(d, "x.log.1")))
+            with open(os.path.join(d, "x.log"), encoding="utf-8") as f:
+                self.assertIn("nuevo", f.read())
+
+    def test_ram_y_arranque_del_sistema_son_razonables(self):
+        mi = bot.meminfo()
+        self.assertGreater(mi["MemTotal"], 0)
+        self.assertGreaterEqual(mi["MemTotal"], mi["MemAvailable"])
+        self.assertGreater(bot.boot_seconds(), 0)
 
 
 if __name__ == "__main__":

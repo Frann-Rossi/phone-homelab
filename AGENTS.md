@@ -10,7 +10,7 @@ más un segundo bot en la PC que maneja OpenCode con una **cuenta de Windows lim
 | Carpeta | Contenido |
 |---|---|
 | `phone/` | bot del celular (`bot.py`, Python sin dependencias externas), `run.sh` (vigilante), `start-services.sh` (Termux:Boot) |
-| `server-linux/` | alternativa: usar una **PC vieja con Linux** como servidor en vez del celular (`install.sh`, servicio systemd). **No probada en hardware real** |
+| `server-linux/`, `server-windows/` | alternativa: usar una **PC vieja (Linux o Windows)** como servidor en vez del celular (`install.sh` con systemd / `install.ps1` con tarea programada). El bot está probado en ambos; **el arranque automático no está probado en hardware real** |
 | `pc/` | bot de la PC (`bot.js`, `office.js`, `util.js`), scripts de PowerShell (cuenta limitada, tareas) |
 | `phonebox/` | atajos y reglas de ejemplo para PhoneBox |
 | `docs/` | `INSTALACION.md` (pasos), `SEGURIDAD.md`, `PROBLEMAS-Y-SOLUCIONES.md` |
@@ -18,7 +18,7 @@ más un segundo bot en la PC que maneja OpenCode con una **cuenta de Windows lim
 
 ## Antes de empezar: preguntale a la persona
 No inventes ni supongas estos datos:
-0. ¿El servidor va a ser un **celular Android** o una **PC vieja con Linux**? Si es una PC, seguí la sección 6 de `docs/INSTALACION.md` (y avisale que esa parte no está probada en hardware real); si es un celular, las preguntas siguientes.
+0. ¿El servidor va a ser un **celular Android** o una **PC vieja**? Si es una PC (con Windows o Linux, **no hace falta instalar otro sistema**), seguí la sección 6 de `docs/INSTALACION.md` y avisale que el arranque automático no está probado en hardware real; si es un celular, las preguntas siguientes.
 1. ¿Qué celular y qué versión de Android? ¿Ya tiene Termux instalado? ¿Es root o no? (esta guía es sin root)
 2. ¿IP local y dirección MAC de la PC? (la IP debería ser fija o reservada en el router)
 3. ¿Quiere solo el bot del celular, o también el bot de la PC con OpenCode (opcional, sección 5)?

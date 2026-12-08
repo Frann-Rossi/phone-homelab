@@ -19,3 +19,17 @@ jobs:
           python -m py_compile phone/bot.py
           for f in phone/*.sh; do sh -n "$f"; done
           bash -n server-linux/install.sh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Bot (Python) en Windows
+        run: python -m unittest discover -s tests -v
+      - name: Sintaxis del instalador de Windows
+        shell: powershell
+        run: |
+          $e = $null
+          [void][Management.Automation.Language.Parser]::ParseFile("server-windows/install.ps1", [ref]$null, [ref]$e)
+          if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }

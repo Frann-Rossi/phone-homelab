@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Bot de Telegram del servidor (celular o PC vieja): estado, encender/apagar/suspender la PC. Solo responde a su dueno."""
-import datetime, fcntl, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
+import datetime, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.request
+
+IS_WIN = os.name == "nt"
+if IS_WIN:
+    import ctypes, msvcrt
+else:
+    import fcntl
+try:                                   # Windows redirige a archivo con cp1252: que un caracter raro no tire el bot
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 DIR = os.path.dirname(os.path.abspath(__file__))   # la carpeta donde esta el bot (config, token, logs)
 with open(os.path.join(DIR, "config.json")) as f:
@@ -26,7 +36,17 @@ def log(*a):
     msg = " ".join(str(x) for x in a).replace(TOKEN, "***")
     if WEBHOOK:
         msg = msg.replace(WEBHOOK, "***")
-    print(datetime.datetime.now().strftime("%F %T"), msg, flush=True)
+    line = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " " + msg
+    print(line, flush=True)
+    if CFG.get("log_file"):             # opcional (Windows, sin consola): ademas del print, se guarda en un archivo con rotacion
+        try:
+            path = os.path.join(DIR, CFG["log_file"])
+            if os.path.exists(path) and os.path.getsize(path) > 1048576:
+                os.replace(path, path + ".1")
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
 
 
 def api(method, timeout=0, **params):
@@ -64,10 +84,16 @@ def pc_state():
         pass
     if shutil.which("ping"):
         try:
-            r = subprocess.run(["ping", "-c", "1", "-W", "2", CFG["pc_ip"]],
-                               capture_output=True, timeout=6)
-            if r.returncode == 0:
-                return 1
+            if IS_WIN:      # en Windows "-n" cuenta paquetes y "-w" esta en milisegundos; ademas devuelve 0 aunque el router conteste "inalcanzable"
+                r = subprocess.run(["ping", "-n", "1", "-w", "2000", CFG["pc_ip"]], capture_output=True, timeout=6,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                if r.returncode == 0 and b"TTL=" in r.stdout.upper():
+                    return 1
+            else:
+                r = subprocess.run(["ping", "-c", "1", "-W", "2", CFG["pc_ip"]],
+                                   capture_output=True, timeout=6)
+                if r.returncode == 0:
+                    return 1
         except Exception:
             pass
     return 0
@@ -139,6 +165,18 @@ def trigger(key):
 
 
 def meminfo():
+    """RAM en kB: {"MemTotal", "MemAvailable"} (Linux/Android desde /proc; Windows con la API del sistema)."""
+    if IS_WIN:
+        class MEMSTAT(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        m = MEMSTAT()
+        m.dwLength = ctypes.sizeof(m)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return {"MemTotal": m.ullTotalPhys // 1024, "MemAvailable": m.ullAvailPhys // 1024}
     out = {}
     with open("/proc/meminfo") as f:
         for line in f:
@@ -157,11 +195,19 @@ def battery():
         return None
 
 
+def boot_seconds():
+    """Segundos desde que arranco el equipo."""
+    if IS_WIN:
+        ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+        return ctypes.windll.kernel32.GetTickCount64() / 1000.0
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
 def status_text():
     mi = meminfo()
     total, avail = mi["MemTotal"] / 1024, mi["MemAvailable"] / 1024
     du = shutil.disk_usage(os.path.expanduser("~"))
-    up = time.clock_gettime(time.CLOCK_BOOTTIME)
+    up = boot_seconds()
     lines = [SRV if "servidor" in SRV.lower() else SRV + " (servidor)",
              "Encendido hace %s" % fmt_dur(up),
              "RAM: %d MB libres de %d MB (%d%%)" % (avail, total, avail * 100 / total),
@@ -554,8 +600,11 @@ def main():
         print("push", key, "->", trigger(key))
         return
     lock = open(os.path.join(DIR, "bot.lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:                                # una sola instancia a la vez
+        if IS_WIN:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         log("ya hay otra instancia, salgo")
         return
