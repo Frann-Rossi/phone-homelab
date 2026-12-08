@@ -50,6 +50,18 @@ async function send(text) {
 
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r/g, '');
 
+// Los botones llevan la hora (en segundos) en que se mostraron: pasados 10 minutos ya no valen.
+const nowSec = () => Math.floor(Date.now() / 1000);
+const vencido = (ts) => nowSec() - Number(ts) > 600;
+// Respuesta común cuando hay un pedido en curso; devuelve true si estaba ocupado.
+async function ocupado(msg = 'Estoy ocupado con un pedido. Probá de nuevo cuando termine.') {
+  if (!job) return false;
+  await send(msg);
+  return true;
+}
+const p2 = (n) => String(n).padStart(2, '0');
+const NO_LEE_SESIONES = 'No pude leer las sesiones de OpenCode.';
+
 // ---- ejecución de un pedido en OpenCode (cuenta limitada) ----
 let job = null; // { id, stopFile }
 
@@ -68,11 +80,10 @@ function runJob(prompt, mode = 'run', attach = '') {
     const ps = CFG.pwsh;
     const child = cp.spawn(ps, args, { windowsHide: true, stdio: 'ignore' });
     child.on('exit', () => {
-      let texto = '', err = '', status = '';
       const rd = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
-      texto = stripAnsi(rd(out)).trim();
-      err = stripAnsi(rd(out + '.err')).trim();
-      status = rd(out + '.status').trim();
+      const texto = stripAnsi(rd(out)).trim();
+      const err = stripAnsi(rd(out + '.err')).trim();
+      const status = rd(out + '.status').trim();
       for (const f of [promptFile, out, out + '.err', out + '.status', out + '.inner', out + '.inner.err', stopFile]) { try { fs.unlinkSync(f); } catch {} }
       job = null;
       resolve({ texto, err, status });
@@ -97,7 +108,7 @@ function fileOf(msg) {
 }
 
 async function handleFile(f, caption) {
-  if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
+  if (await ocupado('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.')) return;
   const esImg = f.kind === 'img';
   if (f.size && f.size > 20e6) { await send('El archivo es demasiado grande (máximo 20 MB).'); return; }
   let file, ext;
@@ -111,7 +122,7 @@ async function handleFile(f, caption) {
     // se conservan (no se borran solas; /limpiar los trata como cualquier archivo)
     const dir = path.join(CFG.workdir, esImg ? 'imagenes' : 'archivos');
     fs.mkdirSync(dir, { recursive: true });
-    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    const d = new Date();
     const sello = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
     // nombre seguro: sin acentos, espacios ni símbolos (la ruta viaja por la línea de comandos de Windows y los espacios la cortan)
     const base = esImg ? 'foto' : (limpio(path.basename(f.name || 'archivo', path.extname(f.name || ''))).slice(0, 60) || 'archivo');
@@ -171,7 +182,7 @@ async function recordatorioCelular(text) {   // true si lo atendió
 
 async function handleMessage(text, attach = '') {
   if (!attach && await recordatorioCelular(text)) return;
-  if (job) { await send('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.'); return; }
+  if (await ocupado('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.')) return;
   const typing = setInterval(() => api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {}), 4000);
   api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {});
   log('pedido:', text.length, 'caracteres');
@@ -220,7 +231,7 @@ const fmtSize = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b /
 const fmtAge = (ms) => Math.floor((Date.now() - ms) / 864e5) + ' días';
 
 async function askClean(days) {
-  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  if (await ocupado()) return;
   const c = cleanCandidates(days);
   if (!c.length) { await send(`No hay nada sin usar hace más de ${days} días en ${CFG.workdir}.`); return; }
   const total = c.reduce((s, x) => s + x.size, 0);
@@ -228,7 +239,7 @@ async function askClean(days) {
   await api('sendMessage', { chat_id: CFG.owner_id,
     text: `Se borrarían ${c.length} elemento(s), ${fmtSize(total)}, sin modificar hace más de ${days} días:\n\n${lista}${c.length > 15 ? `\n… y ${c.length - 15} más` : ''}\n\nSolo se toca ${CFG.workdir}. ¿Los borro?`,
     reply_markup: { inline_keyboard: [[
-      { text: 'Sí, borrar', callback_data: `lim:${days}:${Math.floor(Date.now() / 1000)}` },
+      { text: 'Sí, borrar', callback_data: `lim:${days}:${nowSec()}` },
       { text: 'No', callback_data: 'no' }]] } });
 }
 
@@ -237,12 +248,12 @@ let modelList = [];
 const MODEL_RE = /^[\w.\-]+\/[\w.\-#:]+$/;
 
 async function askModel() {
-  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  if (await ocupado()) return;
   const { texto, status } = await runJob('', 'models');
   const lista = [...new Set(texto.split('\n').map((s) => s.trim()).filter((s) => MODEL_RE.test(s)))];
   if (!lista.length) { await send(`No pude obtener la lista de modelos${status === 'tiempo' ? ' (tardó demasiado)' : ''}.\nPodés escribir uno a mano: /modelo proveedor/nombre`); return; }
   modelList = lista.slice(0, 40);
-  const ts = Math.floor(Date.now() / 1000);
+  const ts = nowSec();
   const rows = modelList.map((m, i) => [{ text: (m === state.model ? '✅ ' : '') + m, callback_data: `mod:${i}:${ts}` }]);
   rows.push([{ text: 'Predeterminado de OpenCode', callback_data: `mod:-:${ts}` }]);
   await api('sendMessage', { chat_id: CFG.owner_id,
@@ -265,14 +276,14 @@ async function botSessions() {
   } catch { return null; }
 }
 async function askSessions() {
-  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  if (await ocupado()) return;
   const l = await botSessions();
-  if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+  if (l === null) { await send(NO_LEE_SESIONES); return; }
   if (!l.length) { await send('No hay sesiones guardadas del bot. No hay nada que borrar.'); return; }
-  const ts = Math.floor(Date.now() / 1000);
+  const ts = nowSec();
   l.sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const info = sesInfo(l.map((x) => x.id));
-  const hora = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const hora = (ms) => { const d = new Date(ms); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
   const rows = l.slice(0, 20).map((x, i) => {
     const t = (info[x.id] || '(sin título)').replace(/\s+/g, ' ').slice(0, 30);
     return [{ text: `🗑 ${i + 1}. ${t} · ${hora(x.updated || x.created || Date.now())}`, callback_data: `s1:${x.id}:${ts}` }];
@@ -305,7 +316,7 @@ async function handleCallback(cq) {
   if (d === 'no') { await send('Cancelado, no borré nada.'); return; }
   const md = /^mod:(\d{1,2}|-):(\d+)$/.exec(d);
   if (md) {
-    if (Date.now() / 1000 - Number(md[2]) > 600) { await send('Esa lista venció. Mandá /modelo de nuevo.'); return; }
+    if (vencido(md[2])) { await send('Esa lista venció. Mandá /modelo de nuevo.'); return; }
     if (md[1] === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); return; }
     const elegido = modelList[Number(md[1])];
     if (!elegido) { await send('Esa lista ya no es válida. Mandá /modelo de nuevo.'); return; }
@@ -315,10 +326,10 @@ async function handleCallback(cq) {
   }
   const m1 = /^s1:(ses_\w+):(\d+)$/.exec(d);
   if (m1) {
-    if (Date.now() / 1000 - Number(m1[2]) > 600) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
-    if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+    if (vencido(m1[2])) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
+    if (await ocupado()) return;
     const l = await botSessions();
-    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    if (l === null) { await send(NO_LEE_SESIONES); return; }
     // solo se borra si sigue siendo una sesión de la carpeta del bot
     if (!l.some((x) => x.id === m1[1])) { await send('Esa sesión ya no existe.'); await askSessions(); return; }
     const ok = await ocRun(['session', 'delete', m1[1]]) !== null;
@@ -330,19 +341,19 @@ async function handleCallback(cq) {
   }
   const ma = /^sall:(\d+)$/.exec(d);
   if (ma) {
-    if (Date.now() / 1000 - Number(ma[1]) > 600) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
+    if (vencido(ma[1])) { await send('Esa lista venció. Mandá /sesiones de nuevo.'); return; }
     const l = await botSessions();
-    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    if (l === null) { await send(NO_LEE_SESIONES); return; }
     await api('sendMessage', { chat_id: CFG.owner_id, text: `¿Seguro que querés borrar las ${l.length} sesiones del bot? No se puede deshacer.`,
       reply_markup: { inline_keyboard: [[{ text: `Sí, borrar las ${l.length}`, callback_data: `ses:${ma[1]}` }, { text: 'No', callback_data: 'no' }]] } });
     return;
   }
   const ms = /^ses:(\d+)$/.exec(d);
   if (ms) {
-    if (Date.now() / 1000 - Number(ms[1]) > 600) { await send('Esa confirmación venció. Mandá /sesiones de nuevo.'); return; }
-    if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+    if (vencido(ms[1])) { await send('Esa confirmación venció. Mandá /sesiones de nuevo.'); return; }
+    if (await ocupado()) return;
     const l = await botSessions();
-    if (l === null) { await send('No pude leer las sesiones de OpenCode.'); return; }
+    if (l === null) { await send(NO_LEE_SESIONES); return; }
     let ok = 0, fail = 0;
     for (const x of l) { if (await ocRun(['session', 'delete', x.id]) !== null) ok++; else fail++; }
     state.cont = false; saveState();
@@ -352,8 +363,8 @@ async function handleCallback(cq) {
   }
   const mm = /^lim:(\d{1,4}):(\d+)$/.exec(d);
   if (!mm) return;
-  if (Date.now() / 1000 - Number(mm[2]) > 600) { await send('Esa confirmación venció. Mandá /limpiar de nuevo.'); return; }
-  if (job) { await send('Estoy ocupado con un pedido. Probá de nuevo cuando termine.'); return; }
+  if (vencido(mm[2])) { await send('Esa confirmación venció. Mandá /limpiar de nuevo.'); return; }
+  if (await ocupado()) return;
   const c = cleanCandidates(Number(mm[1]));
   let ok = 0, fail = 0, freed = 0;
   for (const x of c) {
@@ -395,7 +406,7 @@ async function handle(msg) {
     } else if (cmd === '/modelo') {
       if (!arg) await askModel();
       else if (arg === '-') { state.model = ''; saveState(); await send('Modelo: predeterminado de OpenCode.'); }
-      else if (/^[\w.\-]+\/[\w.\-#:]+$/.test(arg)) { state.model = arg; state.cont = false; saveState(); await send(`Modelo: ${arg}\nLa próxima respuesta empieza una sesión nueva.`); }
+      else if (MODEL_RE.test(arg)) { state.model = arg; state.cont = false; saveState(); await send(`Modelo: ${arg}\nLa próxima respuesta empieza una sesión nueva.`); }
       else await send('Formato inválido. Ejemplo: /modelo opencode/big-pickle');
     } else await send('No entiendo ese comando. Usá /ayuda.');
     return;
@@ -416,7 +427,7 @@ async function main() {
   // una sola instancia
   await new Promise((res, rej) => {
     const s = net.createServer().once('error', rej).listen(CFG.lock_port, '127.0.0.1', () => res());
-    s.unref && 0; global.__lock = s;
+    global.__lock = s;           // referencia viva: si se libera, se pierde el candado
   }).catch(() => { log('ya hay otra instancia, salgo'); process.exit(0); });
 
   if (process.argv.includes('--test')) {
