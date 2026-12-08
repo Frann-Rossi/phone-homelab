@@ -54,6 +54,14 @@ flowchart LR
 
 _The computer name, the city and the song being played are masked in the screenshots._
 
+### Telegram
+
+| Phone bot (`/estado`, `/prender`, `/ram`) | PC bot (OpenCode) |
+|---|---|
+| ![Phone bot (`/estado`, `/prender`, `/ram`)](docs/img/telegram-servidor.png) | ![PC bot (OpenCode)](docs/img/telegram-opencode.png) |
+
+_The chats are cropped to show only the messages._
+
 ## What this project shows
 
 - **Security by design:** the AI agent is treated as untrusted, and isolation is enforced by **Windows (NTFS permissions)**, not by the agent itself.

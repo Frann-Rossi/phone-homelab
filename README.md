@@ -52,6 +52,14 @@ flowchart LR
 
 _En las capturas se tapó el nombre del equipo, la ciudad y la canción en reproducción._
 
+### Telegram
+
+| Bot del celular (`/estado`, `/prender`, `/ram`) | Bot de la PC (OpenCode) |
+|---|---|
+| ![Bot del celular (`/estado`, `/prender`, `/ram`)](docs/img/telegram-servidor.png) | ![Bot de la PC (OpenCode)](docs/img/telegram-opencode.png) |
+
+_Los chats se recortaron para mostrar solo los mensajes._
+
 ## Qué muestra este proyecto
 
 - **Seguridad por diseño:** al agente de IA se lo trata como no confiable, y el aislamiento lo impone **Windows (permisos NTFS)** y no el propio agente.
