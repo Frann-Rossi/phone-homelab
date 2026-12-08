@@ -33,7 +33,7 @@ flowchart LR
 | `phone/bot.py` | phone (Termux) | `/estado /pc /prender /apagar /suspender /cancelar /ram`, disk/RAM/battery alerts, notice when the PC changes state |
 | `phone/run.sh`, `start-services.sh` | phone | watchdog that keeps `sshd` and the bot alive; starts with Termux:Boot |
 | `phonebox/` | PC (PhoneBox agent) | shortcuts and rules that receive the bot's commands through a webhook |
-| `pc/bot.js` | PC | second bot: sends requests to OpenCode; `/nuevo /parar /estado /modelo /limpiar` |
+| `pc/bot.js` | PC | second bot: sends requests to OpenCode; `/nuevo /parar /estado /modelo /limpiar` (`/modelo` offers the available models as buttons) |
 | `pc/run-as-bot.ps1`, `inner.ps1` | PC | launch OpenCode with the limited account, with a time limit and cancellation |
 | `pc/setup-limited-account.ps1` | PC (admin) | creates the account and the NTFS permissions |
 | `pc/setup-ram-task.ps1` | PC (admin) | elevated task that empties the *standby* list with RAMMap |
