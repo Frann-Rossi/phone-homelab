@@ -12,7 +12,7 @@ jobs:
       - name: Bot del celular (Python)
         run: python -m unittest discover -s tests -v
       - name: Bot de la PC (Node)
-        run: node --test tests/pc.test.js
+        run: node --test tests/pc.test.js tests/pc-bot.test.js
       - name: Sintaxis de los scripts
         run: |
           node --check pc/bot.js && node --check pc/office.js && node --check pc/util.js
