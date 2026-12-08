@@ -287,6 +287,27 @@ def handle_callback(cq):
     except Exception as e:
         log("callback api error:", e)
     parts = (cq.get("data") or "").split(":")
+    if parts[0] == "r1" and len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():     # borrar un recordatorio
+        n = borrar_recordatorios(int(parts[1]), int(parts[2]))
+        send("Recordatorio borrado." if n else "Ese recordatorio ya no existe (o cambio de hora).")
+        cmd_recordatorios()
+        return
+    if parts[0] == "rall":                                                                       # borrar todos: pide confirmacion
+        with REM_LOCK:
+            n = len(rem_load())
+        if not n:
+            send("No hay recordatorios pendientes.")
+            return
+        send("Seguro que queres borrar los %d recordatorios? No se puede deshacer." % n, markup={"inline_keyboard": [[
+            {"text": "Si, borrar los %d" % n, "callback_data": "rallok:%d" % int(time.time())},
+            {"text": "No", "callback_data": "no"}]]})
+        return
+    if parts[0] == "rallok" and len(parts) == 2 and parts[1].isdigit():
+        if time.time() - int(parts[1]) > 120:
+            send("La confirmacion vencio. Mira /recordatorios de nuevo.")
+            return
+        send("Borre %d recordatorio(s)." % borrar_recordatorios())
+        return
     if parts[0] != "ok" or len(parts) != 3 or parts[1] not in ACTIONS:
         send("Cancelado.")
         return
@@ -592,8 +613,25 @@ def cmd_recordatorios():
     if not items:
         send("No hay recordatorios pendientes.")
         return
-    send("Recordatorios pendientes:\n" + "\n".join(
-        "#%d  %s%s - %s" % (r["id"], rem_when(r["ts"]), " (diario)" if r.get("repeat") else "", r["text"]) for r in items))
+    # un boton por recordatorio para borrarlo; el dato lleva id y hora para que un boton viejo no borre otro recordatorio
+    botones = [[{"text": ("\U0001F5D1 #%d %s %s" % (r["id"], rem_when(r["ts"]), r["text"]))[:60],
+                 "callback_data": "r1:%d:%d" % (r["id"], int(r["ts"]))}] for r in items]
+    botones.append([{"text": "Borrar todos (%d)" % len(items), "callback_data": "rall"}, {"text": "Cerrar", "callback_data": "no"}])
+    send("Recordatorios pendientes (toca uno para borrarlo):\n" + "\n".join(
+        "#%d  %s%s - %s" % (r["id"], rem_when(r["ts"]), " (diario)" if r.get("repeat") else "", r["text"]) for r in items),
+        markup={"inline_keyboard": botones})
+
+
+def borrar_recordatorios(id_=None, ts=None):
+    """Borra uno (si coincide id y hora) o todos (id_ None). Devuelve cuantos borro."""
+    with REM_LOCK:
+        items = rem_load()
+        if id_ is None:
+            keep = []
+        else:
+            keep = [r for r in items if not (r["id"] == id_ and int(r["ts"]) == ts)]
+        rem_save(keep)
+    return len(items) - len(keep)
 
 
 def cmd_olvidar(arg):

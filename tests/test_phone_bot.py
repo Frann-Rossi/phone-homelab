@@ -260,6 +260,66 @@ class Recordatorios(unittest.TestCase):
             bot.cmd_olvidar("1")
             self.assertEqual(bot.rem_load(), [])
 
+    def _items(self):
+        now = time.time()
+        bot.rem_save([{"id": 1, "ts": now + 3600, "text": "uno", "repeat": None},
+                      {"id": 2, "ts": now + 7200, "text": "dos", "repeat": None},
+                      {"id": 3, "ts": now + 9000, "text": "tres", "repeat": "daily"}])
+        return bot.rem_load()
+
+    def _callback(self, data):
+        enviados = []
+        cq = {"id": "q", "from": {"id": bot.OWNER}, "message": {"chat": {"id": bot.OWNER}, "message_id": 1}, "data": data}
+        with mock.patch.object(bot, "api", lambda m, **p: None), \
+             mock.patch.object(bot, "send", lambda t, markup=None: enviados.append((t, markup))):
+            bot.handle_callback(cq)
+        return enviados
+
+    def test_la_lista_tiene_un_boton_por_recordatorio(self):
+        items = self._items()
+        enviados = []
+        with mock.patch.object(bot, "send", lambda t, markup=None: enviados.append((t, markup))):
+            bot.cmd_recordatorios()
+        filas = enviados[0][1]["inline_keyboard"]
+        self.assertEqual(len(filas), len(items) + 1)                        # uno por recordatorio + "borrar todos / cerrar"
+        self.assertEqual(filas[0][0]["callback_data"], "r1:1:%d" % int(items[0]["ts"]))
+        self.assertLessEqual(max(len(b["callback_data"].encode()) for f in filas for b in f), 64)   # limite de Telegram
+
+    def test_boton_borra_solo_ese_y_muestra_la_lista_de_nuevo(self):
+        items = self._items()
+        enviados = self._callback("r1:2:%d" % int(items[1]["ts"]))
+        self.assertEqual([r["id"] for r in bot.rem_load()], [1, 3])
+        self.assertIn("borrado", enviados[0][0])
+        self.assertIn("pendientes", enviados[1][0])                         # vuelve a mostrar la lista
+
+    def test_boton_viejo_no_borra_otro_recordatorio_con_el_mismo_id(self):
+        items = self._items()
+        enviados = self._callback("r1:2:%d" % (int(items[1]["ts"]) + 999))  # misma id, otra hora
+        self.assertEqual(len(bot.rem_load()), 3)
+        self.assertIn("ya no existe", enviados[0][0])
+
+    def test_borrar_todos_pide_confirmacion(self):
+        self._items()
+        enviados = self._callback("rall")
+        self.assertEqual(len(bot.rem_load()), 3)                            # todavia no borro nada
+        self.assertIn("Seguro", enviados[0][0])
+        confirmar = enviados[0][1]["inline_keyboard"][0][0]["callback_data"]
+        enviados = self._callback(confirmar)
+        self.assertEqual(bot.rem_load(), [])
+        self.assertIn("Borre 3", enviados[0][0])
+
+    def test_confirmacion_de_borrar_todos_vence(self):
+        self._items()
+        self._callback("rallok:%d" % (int(time.time()) - 500))
+        self.assertEqual(len(bot.rem_load()), 3)
+
+    def test_callback_de_otra_persona_se_ignora(self):
+        self._items()
+        cq = {"id": "q", "from": {"id": bot.OWNER + 1}, "message": {"chat": {"id": bot.OWNER}, "message_id": 1}, "data": "rallok:%d" % int(time.time())}
+        with mock.patch.object(bot, "api", lambda m, **p: None), mock.patch.object(bot, "send", lambda t, markup=None: None):
+            bot.handle_callback(cq)
+        self.assertEqual(len(bot.rem_load()), 3)
+
     def test_tope_de_recordatorios(self):
         bot.rem_save([{"id": i, "ts": time.time() + 3600, "text": "x", "repeat": None}
                       for i in range(1, bot.REM_MAX + 1)])
