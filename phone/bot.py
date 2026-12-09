@@ -379,6 +379,38 @@ class _RemLock:
 
 REM_LOCK = _RemLock()
 REM_MAX = 50
+REM_LOG = os.path.join(DIR, "recordatorios.log")
+
+
+def rem_log(r, evento):
+    """Historial de recordatorios CON su texto, en un archivo aparte (el log de consola no lleva textos).
+    Se llama con REM_LOCK tomado. El texto se borra cuando el recordatorio termina (rem_log_olvidar)."""
+    try:
+        with open(REM_LOG, "a", encoding="utf-8") as f:
+            f.write("%s #%s %s: «%s»\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), r["id"], evento, r["text"]))
+    except OSError:
+        pass
+
+
+def rem_log_fin(r, evento):
+    rem_log(r, evento)
+    rem_log_olvidar(r)
+
+
+def rem_log_olvidar(r):
+    """Termino el recordatorio (enviado o borrado): su texto se quita del historial; queda solo el evento. Con REM_LOCK tomado."""
+    marca = "«%s»" % r["text"]
+    try:
+        with open(REM_LOG, encoding="utf-8") as f:
+            lineas = f.read().split("\n")
+        nuevas = [l.replace(marca, "«borrado»") if re.match(r"^\S+ \S+ #%s " % r["id"], l) else l for l in lineas]
+        tmp = REM_LOG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(nuevas))
+        os.replace(tmp, REM_LOG)
+    except OSError:
+        pass
+
 DIAS = ["lun", "mar", "mie", "jue", "vie", "sab", "dom"]
 REM_USO = ("Uso:\n/recordar 17:30 llamar al banco\n/recordar en 45m sacar la ropa\n/recordar en 1h30m reunion\n"
            "/recordar manana 9:00 pagar la luz\n/recordar 25/12 20:00 cena\n/recordar todos los dias 8:00 tomar la pastilla\n\n"
@@ -533,6 +565,10 @@ def _hora_natural(take, periodo):
             h, mi = 0, 0
         else:
             return None
+    return _a_24h(h, mi, marca, periodo)
+
+
+def _a_24h(h, mi, marca, periodo):
     if (marca == "pm" or periodo in ("tarde", "noche")) and h < 12:
         h += 12
     elif periodo == "noche" and h == 12:
@@ -540,6 +576,18 @@ def _hora_natural(take, periodo):
     elif marca == "am" and h == 12:
         h = 0
     return h, mi
+
+
+def _segunda_hora(take, periodo):
+    """Segunda hora del mismo pedido ("a las 15:30 y repeti a las 16:00" / "... y a las 16:00"): es otro recordatorio con el mismo texto.
+    Devuelve (h, mi) o None."""
+    m = take(r"\b(?:y\s+)?(?:que\s+)?(?:se\s+)?(?:(?:repet|repit|vuelv|volv)\w*(?:\s+(?:el|lo|la))?|de\s+nuevo|otra\s+vez|y)\s+a\s+las?\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|hs?|horas)?\b")
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if h > 23 or mi > 59:
+        raise ValueError("Esa hora no existe: %02d:%02d" % (h, mi))
+    return _a_24h(h, mi, m.group(3) or "", periodo)
 
 
 def _cuerpo_del_recordatorio(st):
@@ -552,13 +600,16 @@ def _cuerpo_del_recordatorio(st):
     return " ".join(toks).strip(" ,.:;-")
 
 
+REM_SEP = "\x1f"          # separa varios recordatorios que salen de una misma frase
+
+
 def natural_remind(text, now=None):
     """Convierte una frase normal ("hace un recordatorio para 11/12 a las 10 am para inscripciones") en el formato de /recordar.
     Devuelve None si el mensaje no pide un recordatorio; lanza ValueError si lo pide pero falta la hora o el motivo.
     Sin modelo de IA: son reglas de texto (fecha, hora, "en 2 horas", dias de la semana, "todos los dias")."""
     now = time.time() if now is None else now
     nowdt = datetime.datetime.fromtimestamp(now)
-    st = {"o": " ".join(text.split())}
+    st = {"o": " ".join(text.replace(REM_SEP, " ").split())}
     st["n"] = st["o"].translate(_ACC).lower()
 
     def take(pat):
@@ -576,9 +627,12 @@ def natural_remind(text, now=None):
     diario = bool(take(r"\b(?:todos\s+los\s+dias|cada\s+dia|diariamente|diario)\b"))
     pre = _aviso_previo(take)
 
+    hora2 = _segunda_hora(take, periodo)
     rel = take(r"\b(?:en|dentro\s+de)\s+(\d+|un|una|media)\s*(minutos?|mins?|horas?|hs|dias?)\b")
     mins, fecha, hora = None, None, None
     if rel:
+        if hora2:
+            raise ValueError("Con \"en X tiempo\" no puedo repetir a otra hora. Pedime dos recordatorios.")
         mins = minutos_de(rel.group(1), rel.group(2))
     else:
         fecha = _fecha_natural(take, nowdt)
@@ -590,10 +644,7 @@ def natural_remind(text, now=None):
     if not cuerpo:
         raise ValueError("Que quieres que te recuerde?\n" + uso)
 
-    if mins is not None:
-        canon = "en %dm %s" % (mins, cuerpo)
-    else:
-        h, mi = hora
+    def canon_de(h, mi):
         hhmm = "%02d:%02d" % (h, mi)
         if diario:
             canon = "todos los dias %s %s" % (hhmm, cuerpo)
@@ -607,8 +658,17 @@ def natural_remind(text, now=None):
             canon = "%02d/%02d %s %s" % (fecha[0], fecha[1], hhmm, cuerpo)
         else:
             canon = "%s %s" % (hhmm, cuerpo)
-    parse_remind(canon, now)            # valida (hora o fecha imposibles) antes de devolverlo
-    return ("antes=%d " % pre + canon) if pre else canon
+        parse_remind(canon, now)        # valida (hora o fecha imposibles) antes de devolverlo
+        return canon
+
+    if mins is not None:
+        canons = ["en %dm %s" % (mins, cuerpo)]
+        parse_remind(canons[0], now)
+    else:
+        canons = [canon_de(*hora)] + ([canon_de(*hora2)] if hora2 else [])
+    if pre:
+        canons[0] = "antes=%d " % pre + canons[0]          # el aviso previo es solo del primero
+    return REM_SEP.join(canons)
 
 
 def crear_recordatorio(arg):
@@ -637,6 +697,7 @@ def crear_recordatorio(arg):
             item["pre"], item["pre_sent"] = pre, False
         items.append(item)
         rem_save(items)
+        rem_log(item, "creado para %s%s" % (rem_when(ts), " (diario)" if rep else ""))
     log("recordatorio #%d creado para %s%s%s" % (nid, rem_when(ts), " (diario)" if rep else "", " con aviso previo de %d min" % pre if pre else ""))
     nota = ""
     if pre:
@@ -646,8 +707,14 @@ def crear_recordatorio(arg):
     return True, "Listo (#%d): te aviso %s%s:\n%s%s" % (nid, rem_when(ts), ", todos los dias" if rep else "", texto, nota)
 
 
+def crear_recordatorios(arg):
+    """Como crear_recordatorio, pero acepta varios (separados por REM_SEP). Devuelve (todos_ok, mensaje)."""
+    res = [crear_recordatorio(a) for a in arg.split(REM_SEP)]
+    return all(ok for ok, _ in res), "\n\n".join(m for _, m in res)
+
+
 def cmd_recordar(arg):
-    send(crear_recordatorio(arg)[1])
+    send(crear_recordatorios(arg)[1])
 
 
 def recordar_desde_afuera():
@@ -667,7 +734,7 @@ def recordar_desde_afuera():
     if canon is None:
         return 3
     with contextlib.redirect_stdout(io.StringIO()):        # el log del bot no debe mezclarse con la respuesta
-        ok, msg = crear_recordatorio(canon)
+        ok, msg = crear_recordatorios(canon)
     print(msg)
     return 0 if ok else 2
 
@@ -706,6 +773,8 @@ def cmd_olvidar(arg):
         items = rem_load()
         if arg in ("todos", "todo"):
             n = len(items)
+            for r in items:
+                rem_log_fin(r, "borrado")
             rem_save([])
             send("Borre %d recordatorio(s)." % n)
             return
@@ -716,6 +785,9 @@ def cmd_olvidar(arg):
         if len(keep) == len(items):
             send("No hay un recordatorio #%s. Mira /recordatorios." % arg)
             return
+        for r in items:
+            if r["id"] == int(arg):
+                rem_log_fin(r, "borrado")
         rem_save(keep)
     send("Borrado el recordatorio #%s." % arg)
 
@@ -726,6 +798,7 @@ def _marcar_previo_enviado(r):
         for x in items:
             if x["id"] == r["id"] and x["ts"] == r["ts"]:
                 x["pre_sent"] = True
+                rem_log(x, "aviso previo enviado")
         rem_save(items)
 
 
@@ -751,6 +824,7 @@ def _reprogramar_o_borrar(r):
         for x in list(items):
             if x["id"] != r["id"]:
                 continue
+            rem_log(x, "enviado")
             if x.get("repeat") == "daily":
                 dt = datetime.datetime.fromtimestamp(x["ts"])
                 while dt.timestamp() <= time.time():
@@ -759,6 +833,7 @@ def _reprogramar_o_borrar(r):
                 x["pre_sent"] = False            # el aviso previo vuelve a valer para el dia siguiente
             else:
                 items.remove(x)
+                rem_log_olvidar(x)           # termino: su texto sale del historial
         rem_save(items)
 
 

@@ -123,6 +123,11 @@ class LenguajeNatural(unittest.TestCase):
         ("recordame al mediodia comer", "12:00 comer"),
         ("Crea un recordatorio para el viernes 11/12 a las 10 am para inscripción de finales", "11/12 10:00 inscripción de finales"),
         ("hace un recordatorio para el 11/12 a las 10 am para inscripción de finales y avisame un rato antes", "antes=30 11/12 10:00 inscripción de finales"),
+        # dos horas en la misma frase: dos recordatorios con el mismo texto (separados por REM_SEP)
+        ("recordame el 11/12 a las 15:30 y repetí a las 16:00 inscripción de finales", "11/12 15:30 inscripción de finales\x1f11/12 16:00 inscripción de finales"),
+        ("recordame el 11/12 a las 15:30 inscripción de finales y repetilo a las 16:00", "11/12 15:30 inscripción de finales\x1f11/12 16:00 inscripción de finales"),
+        ("recordame mañana a las 15:30 y a las 16:00 llamar al banco", "manana 15:30 llamar al banco\x1fmanana 16:00 llamar al banco"),
+        ("recordame el 11/12 a las 15:30 y repetí a las 16:00 inscripción de finales y avisame un rato antes", "antes=30 11/12 15:30 inscripción de finales\x1f11/12 16:00 inscripción de finales"),
         ("recordame mañana a las 9 pagar la luz, avisame 1 hora antes", "antes=60 manana 09:00 pagar la luz"),
         ("recordame el viernes a las 10 am inscripción de finales con 15 minutos de anticipación", "antes=15 11/12 10:00 inscripción de finales"),
         ("recordame mañana a las 9 reunion y avisame media hora antes", "antes=30 manana 09:00 reunion"),
@@ -159,6 +164,9 @@ class RecordarDesdeAfuera(unittest.TestCase):
         p = mock.patch.object(bot, "REM_FILE", os.path.join(self.dir, "r.json"))
         p.start()
         self.addCleanup(p.stop)
+        p2 = mock.patch.object(bot, "REM_LOG", os.path.join(self.dir, "r.log"))
+        p2.start()
+        self.addCleanup(p2.stop)
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def _corre(self, frase):
@@ -204,6 +212,9 @@ class Recordatorios(unittest.TestCase):
         p = mock.patch.object(bot, "REM_FILE", os.path.join(self.dir, "r.json"))
         p.start()
         self.addCleanup(p.stop)
+        p2 = mock.patch.object(bot, "REM_LOG", os.path.join(self.dir, "r.log"))
+        p2.start()
+        self.addCleanup(p2.stop)
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.enviados = []
 
@@ -221,6 +232,52 @@ class Recordatorios(unittest.TestCase):
         bot.rem_save(items)
         self.assertEqual(bot.rem_load(), items)
         self.assertEqual([f for f in os.listdir(self.dir) if f != "r.json"], [])  # sin temporales
+
+    def _historial(self):
+        with open(bot.REM_LOG, encoding="utf-8") as f:
+            return f.read()
+
+    def test_una_frase_con_dos_horas_crea_dos_recordatorios(self):
+        canon = bot.natural_remind("recordame el 11/12 a las 15:30 y repetí a las 16:00 inscripción de finales")
+        ok, msg = bot.crear_recordatorios(canon)
+        self.assertTrue(ok)
+        items = bot.rem_load()
+        self.assertEqual([(r["id"], r["text"]) for r in items], [(1, "inscripción de finales"), (2, "inscripción de finales")])
+        self.assertEqual([time.strftime("%H:%M", time.localtime(r["ts"])) for r in items], ["15:30", "16:00"])
+        self.assertIn("#1", msg)
+        self.assertIn("#2", msg)
+
+    def test_el_texto_queda_en_el_historial_y_se_borra_al_terminar(self):
+        bot.crear_recordatorio("en 5m pagar la luz")
+        bot.crear_recordatorio("en 6m llamar a Ana")
+        log = self._historial()
+        self.assertIn("\u00abpagar la luz\u00bb", log)
+        self.assertIn("\u00abllamar a Ana\u00bb", log)
+        # el #1 vence y se envia: su texto sale del historial, el del #2 (pendiente) se queda
+        items = bot.rem_load()
+        items[0]["ts"] = time.time() - 10
+        bot.rem_save(items)
+        self._corre_un_ciclo(lambda m, **p: self.enviados.append(p.get("text")))
+        log = self._historial()
+        self.assertNotIn("pagar la luz", log)
+        self.assertIn("#1 enviado: \u00abborrado\u00bb", log)
+        self.assertIn("\u00abllamar a Ana\u00bb", log)
+
+    def test_olvidar_tambien_borra_el_texto_del_historial(self):
+        bot.crear_recordatorio("en 5m cosa secreta")
+        with mock.patch.object(bot, "send"):
+            bot.cmd_olvidar("1")
+        log = self._historial()
+        self.assertNotIn("cosa secreta", log)
+        self.assertIn("#1 borrado", log)
+
+    def test_un_id_reusado_no_borra_el_texto_de_otro(self):
+        bot.crear_recordatorio("en 5m primero")
+        with mock.patch.object(bot, "send"):
+            bot.cmd_olvidar("1")                      # el #1 termina
+        bot.crear_recordatorio("en 6m segundo")       # vuelve a ser el #1
+        log = self._historial()
+        self.assertIn("\u00absegundo\u00bb", log)
 
     def test_archivo_inexistente_es_lista_vacia(self):
         self.assertEqual(bot.rem_load(), [])
