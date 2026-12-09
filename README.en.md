@@ -40,7 +40,7 @@ flowchart LR
 | `pc/setup-ram-task.ps1` | PC (admin) | elevated task that empties the *standby* list with RAMMap |
 | `pc/toggle-audio.ps1` | PC | switches headphones ↔ speakers (panel button) |
 
-(The bot commands are in Spanish: *estado* = status, *prender* = power on, *apagar* = shut down, *suspender* = suspend, *cancelar* = cancel, *recordar* = remind (reminders with no AI model, so no tokens; you can also write plain Spanish, e.g. "recordame el 11/12 a las 10 am inscripciones de finales" = "remind me on 11/12 at 10 am about enrollments"; add "y avisame 30 min antes" for a heads-up notice; `/recordatorios` lists them with a delete button each), *olvidar* = forget,
+(The bot commands are in Spanish: *estado* = status, *prender* = power on, *apagar* = shut down, *suspender* = suspend, *cancelar* = cancel, *recordar* = remind (reminders with no AI model, so no tokens; you can also write plain Spanish, e.g. "recordame el 11/12 a las 10 am inscripciones de finales" = "remind me on 11/12 at 10 am about enrollments"; add "y avisame 30 min antes" for a heads-up notice; two times in one phrase ("… a las 15:30 y repetí a las 16:00") create two reminders; the text of pending ones is kept in `recordatorios.log` and wiped when they finish; `/recordatorios` lists them with a delete button each), *olvidar* = forget,
 *nuevo* = new session, *parar* = stop, *modelo* = model, *limpiar* = clean up.)
 
 ## Screenshots
