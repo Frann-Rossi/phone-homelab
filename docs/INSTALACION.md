@@ -31,6 +31,15 @@ Acceso por clave (en la PC): `ssh-keygen -t ed25519`, copiar la pública a `~/.s
 Copiar `phone/start-services.sh` a `~/.termux/boot/` y darle permisos de ejecución. Hace `termux-wake-lock`, levanta `sshd` y lanza `phone/run.sh`
 (vigilante que reinicia el bot y `sshd` si se caen). **Solo corre después de desbloquear el celular tras un reinicio.**
 
+**Si Android mata Termux** (pasa con poca RAM o con el ahorro de batería de Samsung), el bot y `sshd` se caen y el script anterior no vuelve a correr hasta el próximo reinicio.
+Para que **abrir Termux** lo revive, agregá esto a `~/.bashrc` (solo actúa en sesiones interactivas y no duplica nada si ya está corriendo):
+
+```sh
+case $- in *i*) pgrep -f "j6bot/run.sh" >/dev/null 2>&1 || sh "$HOME/.termux/boot/start-services.sh" >/dev/null 2>&1 ;; esac
+```
+
+Además, sacá a Termux, Termux:Boot y Termux:API de la optimización de batería (en Samsung: *Cuidado del dispositivo → Batería → Límites de uso en segundo plano → Apps que nunca se suspenden*).
+
 ### 1.4 Optimización opcional (sin root)
 `docs/debloat-samsung-j6plus.txt` es el ejemplo de lo que se quitó en un Samsung Galaxy J6+ (apps de Samsung/Google no esenciales). Para el usuario actual:
 ```
