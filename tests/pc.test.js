@@ -4,19 +4,25 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio, parseSesiones, formatCuotas, estadoCelular, vigilancia } = require('../pc/util.js');
+const { limpio, parseSesiones, parseStats, formatStats, estadoCelular, vigilancia } = require('../pc/util.js');
 
-test('formatCuotas: porcentaje, barra y renovación; sin datos da null', () => {
-  const ahora = Date.now();
-  const t = formatCuotas({ name: 'Claude', plan: 'Team', updatedAt: ahora - 120000,
-    limits: [{ label: '5-hour session', percent: 38, resetsAt: ahora + 90 * 60000 }, { label: 'Weekly', percent: 250 }] }, ahora);
-  assert.match(t, /Claude · Team/);
-  assert.match(t, /5-hour session: 38% usado\n████░░░░░░/);
-  assert.match(t, /en 1 h 30 min/);
-  assert.match(t, /Weekly: 100% usado/);      // se limita a 100
-  assert.match(t, /hace 2 min/);
-  assert.strictEqual(formatCuotas({ limits: [] }, ahora), null);
-  assert.strictEqual(formatCuotas(null, ahora), null);
+test('parseStats/formatStats: hoy, 7 días, total y modelos; sin datos da null', () => {
+  const t0 = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+  const mk = (prompts, input, output, cost, models = []) => ({ prompts, steps: 1, tokens: { input, output, reasoning: 0, cache: { read: 5, write: 0 } }, cost, models });
+  const salida = '@@hoy\n' + JSON.stringify(mk(0, 0, 0, 0)) + '\n@@7d\n' + JSON.stringify(mk(12, 15266, 1117, 0, [
+    { model: { id: 'deepseek-v4.1-flash-free', providerID: 'opencode' }, steps: 5, tokens: { input: 15266, output: 492, reasoning: 625, cache: { read: 0, write: 0 } }, cost: 0 },
+    { model: { id: 'vacio', providerID: 'opencode' }, steps: 0, tokens: t0, cost: 0 }])) + '\n@@total\n' + JSON.stringify(mk(64, 548334, 28979, 0.018253));
+  const txt = formatStats(parseStats('aviso suelto\n' + salida));
+  assert.match(txt, /Hoy: 0 pedidos · 0 tokens/);
+  assert.match(txt, /Últimos 7 días: 12 pedidos · 16\.4k tokens \(15\.3k entrada, 1\.1k salida\) · \$0\.000/);
+  assert.match(txt, /Total: 64 pedidos · 577\.3k tokens .* · \$0\.018/);
+  assert.match(txt, /• opencode\/deepseek-v4\.1-flash-free: 16\.4k tokens, 5 pasos/);
+  assert.ok(!/vacio/.test(txt), 'no lista modelos sin uso');
+  assert.match(txt, /no informa un límite de cuota/);
+  assert.strictEqual(parseStats(''), null);
+  assert.strictEqual(parseStats('sin marcas'), null);
+  assert.strictEqual(formatStats(null), null);
+  assert.match(formatStats(parseStats('@@hoy\nbasura\n@@7d\n' + JSON.stringify(mk(1, 10, 5, 0)))), /Hoy: sin datos/);   // una parte rota no tira abajo el resto
 });
 
 test('limpio: quita espacios, acentos y símbolos', () => {

@@ -17,29 +17,32 @@ function parseSesiones(texto) {
   return l;
 }
 
-// Texto de cuotas a partir del JSON que PhoneBox deja en claude-quota.json.
-// `ahora` en ms; el reloj local de la PC decide cómo se muestran las horas.
-function formatCuotas(q, ahora) {
-  if (!q || !Array.isArray(q.limits) || !q.limits.length) return null;
-  const p2 = (n) => String(n).padStart(2, '0');
-  const cuando = (ms) => {
-    const d = new Date(ms), faltan = Math.max(0, Math.round((ms - ahora) / 60000));
-    const h = Math.floor(faltan / 60), m = faltan % 60;
-    const en = h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h ? `${h} h ${m} min` : `${m} min`;
-    return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())} (en ${en})`;
-  };
-  const lineas = [`${q.name || 'IA'}${q.plan ? ' · ' + q.plan : ''}`];
-  for (const l of q.limits) {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(l.percent) || 0)));
-    const llenos = Math.round(pct / 10);
-    lineas.push(`\n${l.label}: ${pct}% usado\n${'█'.repeat(llenos)}${'░'.repeat(10 - llenos)}`);
-    if (l.resetsAt) lineas.push(`Se renueva: ${cuando(l.resetsAt)}`);
+// Uso de OpenCode. inner.ps1 (modo "stats") corre "opencode stats --json" tres veces y separa cada salida con una línea @@hoy / @@7d / @@total.
+function parseStats(texto) {
+  const r = {}; let hay = false;
+  for (const parte of String(texto || '').split(/^@@/m).slice(1)) {
+    const nl = parte.indexOf('\n'), clave = parte.slice(0, nl < 0 ? undefined : nl).trim(), cuerpo = nl < 0 ? '' : parte.slice(nl);
+    const i = cuerpo.indexOf('{'), j = cuerpo.lastIndexOf('}');
+    try { r[clave] = JSON.parse(cuerpo.slice(i, j + 1)); hay = true; } catch { r[clave] = null; }
   }
-  if (q.updatedAt) {
-    const min = Math.round((ahora - q.updatedAt) / 60000);
-    lineas.push(`\nDato de hace ${min < 1 ? 'menos de 1' : min} min (lo actualiza PhoneBox).`);
+  return hay ? r : null;
+}
+
+// Texto de /cuotas a partir de parseStats. OpenCode no publica un límite para los modelos gratuitos: se muestra el uso, no "lo que queda".
+function formatStats(s) {
+  if (!s) return null;
+  const n = (x) => (x >= 1e6 ? (x / 1e6).toFixed(1) + ' M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'k' : String(Math.round(x)));
+  const tok = (t) => t.input + t.output + t.reasoning;
+  const costo = (c) => '$' + (c < 1 ? c.toFixed(3) : c.toFixed(2));
+  const linea = (etq, d) => d ? etq + ': ' + d.prompts + (d.prompts === 1 ? ' pedido' : ' pedidos') + ' · ' + n(tok(d.tokens)) + ' tokens (' + n(d.tokens.input) + ' entrada, ' + n(d.tokens.output + d.tokens.reasoning) + ' salida) · ' + costo(d.cost) : etq + ': sin datos';
+  const l = ['Uso de OpenCode (cuenta del bot)', '', linea('Hoy', s.hoy), linea('Últimos 7 días', s['7d']), linea('Total', s.total)];
+  const modelos = ((s['7d'] && s['7d'].models) || []).filter((m) => m.steps).sort((a, b) => tok(b.tokens) - tok(a.tokens)).slice(0, 5);
+  if (modelos.length) {
+    l.push('', 'Modelos (7 días):');
+    for (const m of modelos) l.push('• ' + m.model.providerID + '/' + m.model.id + ': ' + n(tok(m.tokens)) + ' tokens, ' + m.steps + ' pasos' + (m.cost ? ' · ' + costo(m.cost) : ''));
   }
-  return lineas.join('\n');
+  l.push('', 'Ojo: OpenCode no informa un límite de cuota (los modelos gratuitos no lo tienen): acá se ve cuánto usaste, no cuánto te queda.');
+  return l.join('\n');
 }
 
 // Vigilancia del bot del celular. El celular anota la hora de su último latido en un archivo; la PC le pregunta por SSH
@@ -67,4 +70,4 @@ function vigilancia(prev, r) {
   return { estado: { fallas, avisado: prev.avisado || avisar }, aviso: avisar ? 'caida' : null };
 }
 
-module.exports = { limpio, parseSesiones, formatCuotas, estadoCelular, vigilancia };
+module.exports = { limpio, parseSesiones, parseStats, formatStats, estadoCelular, vigilancia };

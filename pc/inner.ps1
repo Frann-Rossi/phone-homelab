@@ -1,6 +1,6 @@
 # Corre DENTRO de la cuenta limitada opencode-bot (Windows PowerShell 5.1).
 # Ejecuta "opencode run", con tiempo limite y cancelacion por archivo.
-# Modos: run (pedido), models (lista de modelos), sessions (lista de sesiones de esta cuenta), session-delete (borra una; el id va en el archivo del pedido)
+# Modos: run (pedido), models (lista de modelos), sessions (lista de sesiones de esta cuenta), stats (uso: hoy, 7 dias y total), session-delete (borra una; el id va en el archivo del pedido)
 param(
   [string]$Work, [string]$Exe, [string]$PromptFile, [string]$Cont, [string]$Model,
   [int]$Timeout, [string]$Out, [string]$StopFile, [string]$Mode = 'run', [string]$Attach = 'none'
@@ -20,6 +20,11 @@ if ($Mode -eq 'models') {
   $consultas += 'models'
 } elseif ($Mode -eq 'sessions') {
   $consultas += 'session list --format table --max-count 100'
+} elseif ($Mode -eq 'stats') {
+  # las lineas @@... separan cada salida (las lee parseStats en util.js)
+  $consultas += '@@hoy'; $consultas += 'stats --days 0 --json'
+  $consultas += '@@7d'; $consultas += 'stats --days 7 --models --cost --json'
+  $consultas += '@@total'; $consultas += 'stats --all --json'
 } elseif ($Mode -eq 'session-delete') {
   $ids = @($msg -split '\s+' | Where-Object { $_ })
   if (-not $ids.Count) { throw 'no hay sesiones para borrar' }
@@ -42,7 +47,7 @@ if ($consultas.Count) {
 Remove-Item $StopFile -ErrorAction SilentlyContinue
 if ($consultas.Count) {
   $q = '"'
-  $cmds = ($consultas | ForEach-Object { $q + $exe + $q + ' ' + $_ }) -join ' & '
+  $cmds = ($consultas | ForEach-Object { if ($_ -like '@@*') { 'echo ' + $_ } else { $q + $exe + $q + ' ' + $_ } }) -join ' & '
   $cmdline = '/c "' + $q + $exe + $q + ' service set port 28895 >nul 2>&1 & ' + $cmds + ' & ' + $q + $exe + $q + ' service stop >nul 2>&1"'
   $p = Start-Process "$env:SystemRoot\System32\cmd.exe" -ArgumentList $cmdline -NoNewWindow -PassThru -WorkingDirectory $Work `
         -RedirectStandardOutput $Out -RedirectStandardError ($Out + '.err')
