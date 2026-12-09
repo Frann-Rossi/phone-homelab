@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio, parseSesiones, formatCuotas } = require('../pc/util.js');
+const { limpio, parseSesiones, formatCuotas, soloGuardar } = require('../pc/util.js');
 
 test('formatCuotas: porcentaje, barra y renovación; sin datos da null', () => {
   const ahora = Date.now();
@@ -68,4 +68,9 @@ test('parseSesiones: lee id, título y fecha corta; ignora lo que no es una sesi
 test('parseSesiones: salida vacía o con basura da lista vacía', () => {
   assert.deepStrictEqual(parseSesiones(''), []);
   assert.deepStrictEqual(parseSesiones('Error: algo\n'), []);
+});
+
+test('soloGuardar: textos que solo piden guardar no llaman al modelo; una pregunta sí', () => {
+  for (const t of ['', undefined, 'guardá esto', 'Guardalo', 'solo guardar', 'guarda este pdf', 'para que lo tengas']) assert.strictEqual(soloGuardar(t), true, String(t));
+  for (const t of ['resumime este pdf', '¿qué dice sobre el plazo?', 'guardá esto y haceme un resumen largo con los puntos principales']) assert.strictEqual(soloGuardar(t), false, t);
 });

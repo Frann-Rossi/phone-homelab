@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText } = require('./office.js');
-const { limpio, parseSesiones, formatCuotas } = require('./util.js');
+const { limpio, parseSesiones, formatCuotas, soloGuardar } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -114,6 +114,7 @@ function fileOf(msg) {
 }
 
 async function handleFile(f, caption) {
+  if (soloGuardar(caption)) caption = '';          // "guardá esto" = solo guardar, sin gastar tokens
   if (await ocupado('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.')) return;
   const esImg = f.kind === 'img';
   if (f.size && f.size > 20e6) { await send('El archivo es demasiado grande (máximo 20 MB).'); return; }
@@ -153,7 +154,7 @@ async function handleFile(f, caption) {
 
   // sin texto no se llama al modelo (no se gastan tokens): solo se guarda
   if (!caption) {
-    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\nNo hice nada con él. Para que OpenCode lo use, escribime el pedido (o mandalo de nuevo con un texto) mencionando el archivo.`);
+    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\nNo usé la IA (no gasté tokens). Cuando quieras algo puntual, preguntame mencionando el nombre del archivo y recién ahí lo consulto.`);
     return;
   }
   if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
