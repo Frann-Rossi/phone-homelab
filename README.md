@@ -38,7 +38,7 @@ flowchart LR
 | `pc/bot.js`, `pc/office.js`, `pc/util.js` | PC | segundo bot: manda pedidos a OpenCode; `/nuevo /parar /estado /cuotas /modelo /limpiar /sesiones` (`/cuotas` muestra cuánto llevás usado de tu plan de IA, leyendo lo que PhoneBox ya calcula; hoy solo Claude) (`/sesiones` lista las sesiones del bot y deja borrar una o todas) (`/modelo` ofrece los modelos disponibles como botones; también acepta imágenes (con un modelo que las vea) y casi cualquier archivo (Word/Excel/PowerPoint y PDF se convierten a texto, sin IA); los guarda en `imagenes/` y `archivos/` (el texto extraído de PDF y Office va aparte, en `archivos/texto/`); **un archivo nunca llama a la IA**: solo se guarda, y se consulta después con un mensaje aparte) |
 | `pc/run-as-bot.ps1`, `inner.ps1` | PC | lanzan OpenCode con la cuenta limitada, con tiempo máximo y cancelación |
 | `pc/setup-limited-account.ps1` | PC (admin) | crea la cuenta y los permisos NTFS |
-| `pc/setup-ram-task.ps1` | PC (admin) | tarea elevada que vacía la lista *standby* con RAMMap |
+| `pc/setup-ram-task.ps1` | PC (admin) | tarea elevada que libera RAM con RAMMap (vacía la memoria de trabajo y la lista *standby*) |
 | `pc/toggle-audio.ps1` | PC | alterna auriculares ↔ parlantes (botón del panel) |
 
 ## Capturas
