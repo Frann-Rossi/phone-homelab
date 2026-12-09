@@ -14,7 +14,7 @@ const msg = (text, from = OWNER) => ({ update_id: Math.floor(Math.random() * 1e9
 const boton = (data, from = OWNER) => ({ update_id: Math.floor(Math.random() * 1e9), callback_query: { id: 'cb', from: { id: from }, message: { chat: { id: from }, message_id: 7 }, data } });
 
 // Ejecuta el bot con esas actualizaciones y devuelve lo que envió (textos de sendMessage y el resto de llamadas).
-async function correrBot(updates, esperados, preparar = () => {}) {
+async function correrBot(updates, esperados, preparar = () => {}, envExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pcbot-'));
   try {
     for (const f of ['bot.js', 'office.js', 'util.js']) fs.copyFileSync(path.join(ROOT, 'pc', f), path.join(dir, f));
@@ -28,7 +28,7 @@ async function correrBot(updates, esperados, preparar = () => {}) {
     const out = path.join(dir, 'out.jsonl');
     fs.writeFileSync(out, '');
     const hijo = cp.spawn(process.execPath, ['--require', path.join(__dirname, 'fake-telegram.js'), path.join(dir, 'bot.js')],
-      { env: { ...process.env, FAKE_UPDATES: path.join(dir, 'updates.json'), FAKE_OUT: out, APPDATA: path.join(dir, 'sin-appdata'), CUOTAS_FILE: path.join(dir, 'cuotas.json') }, stdio: 'ignore' });
+      { env: { ...process.env, FAKE_UPDATES: path.join(dir, 'updates.json'), FAKE_OUT: out, APPDATA: path.join(dir, 'sin-appdata'), CUOTAS_FILE: path.join(dir, 'cuotas.json'), ...envExtra }, stdio: 'ignore' });
     const leer = () => fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const inicio = Date.now();
     // +1 por el mensaje de arranque ("PC encendida...")
@@ -133,4 +133,23 @@ test('el botón de confirmar /limpiar borra lo ofrecido', async () => {
     assert.ok(hay(r.textos, 'borré 1 elemento'));
     assert.ok(!fs.existsSync(archivo));
   } finally { limpiarDir(r); }
+});
+
+test('un PDF se guarda en archivos/ y su texto en archivos/texto/, sin llamar al modelo', async (t) => {
+  try { cp.execFileSync('pdftotext', ['-v'], { stdio: 'ignore' }); } catch (e) { if (e.code === 'ENOENT') return t.skip('no hay pdftotext'); }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pdfbot-'));
+  const pdf = path.join(tmp, 'x.pdf');
+  fs.writeFileSync(pdf, require('./pdf-minimo.js')('Texto de prueba del PDF'));
+  const doc = { update_id: 1, message: { from: { id: OWNER }, chat: { id: OWNER, type: 'private' }, document: { file_id: 'f1', file_name: 'Mi Apunte.pdf', file_size: 100 } } };
+  const r = await correrBot([doc], 1, () => {}, { FAKE_FILE: pdf });
+  try {
+    const dir = path.join(r.dir, 'work', 'archivos');
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.pdf')).length, 1);
+    assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.txt')), 'el .txt no queda mezclado con los originales');
+    const txts = fs.readdirSync(path.join(dir, 'texto'));
+    assert.strictEqual(txts.length, 1);
+    assert.match(fs.readFileSync(path.join(dir, 'texto', txts[0]), 'utf8'), /Texto de prueba del PDF/);
+    assert.strictEqual(txts[0].replace(/\.txt$/, ''), fs.readdirSync(dir).find((f) => f.endsWith('.pdf')).replace(/\.pdf$/, ''), 'mismo nombre que el original');
+    assert.ok(hay(r.textos, 'Texto extraído en') && hay(r.textos, 'No usé la IA'));
+  } finally { limpiarDir(r); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

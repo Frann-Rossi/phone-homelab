@@ -11,7 +11,7 @@ let entregado = false;
 const responder = (result) => new Response(JSON.stringify({ ok: true, result }), { status: 200 });
 
 global.fetch = async (url, opts = {}) => {
-  if (String(url).includes('/file/bot')) return new Response('contenido de prueba');     // descarga de un archivo
+  if (String(url).includes('/file/bot')) return new Response(process.env.FAKE_FILE ? fs.readFileSync(process.env.FAKE_FILE) : 'contenido de prueba');     // descarga de un archivo
   const method = String(url).split('/').pop();
   const body = opts.body ? JSON.parse(opts.body) : {};
   if (method === 'getUpdates') {

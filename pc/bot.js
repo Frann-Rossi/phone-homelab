@@ -99,7 +99,7 @@ function runJob(prompt, mode = 'run', attach = '') {
 
 // ---- archivos (imágenes y documentos): se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
-const OFFICE_EXT = ['.docx', '.xlsx', '.pptx'];              // se extrae el texto a un .txt y se adjunta ese
+const OFFICE_EXT = ['.docx', '.xlsx', '.pptx'];              // se extrae el texto a archivos/texto/
 // programas y accesos que Windows ejecuta al abrirlos: no se guardan
 const BLOCK_EXT = ['.exe', '.msi', '.dll', '.scr', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.jse', '.wsf', '.wsh', '.hta', '.lnk', '.reg', '.pif', '.msc', '.cpl', '.jar', '.apk'];
 
@@ -138,15 +138,22 @@ async function handleFile(f, caption) {
 
   // Un archivo NUNCA llama al modelo: solo se guarda (y se extrae su texto, que no usa IA). Para preguntar por él, se escribe aparte.
   let txt = '', nota = '';
+  // el texto extraído va aparte (archivos/texto/), con el mismo nombre que el original, para que no se mezcle con los archivos
+  const guardarTexto = (texto) => {
+    const d = path.join(path.dirname(file), 'texto');
+    fs.mkdirSync(d, { recursive: true });
+    txt = path.join(d, path.basename(file, ext) + '.txt');
+    fs.writeFileSync(txt, texto, 'utf8');
+  };
   if (ext === '.pdf') {
     // el texto se extrae siempre: así después se puede preguntar con cualquier modelo, aunque no lea PDF
     const texto = pdfText(file, CFG.pdftotext);
-    if (texto) txt = file.slice(0, -ext.length) + '.txt', fs.writeFileSync(txt, texto, 'utf8');
+    if (texto) guardarTexto(texto);
     else nota = 'No pude extraer su texto (¿escaneo?).';
   } else if (OFFICE_EXT.includes(ext)) {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const texto = officeText(file, WORK_BOT);
-    if (texto) txt = file.slice(0, -ext.length) + '.txt', fs.writeFileSync(txt, texto, 'utf8');
+    if (texto) guardarTexto(texto);
     else nota = 'No pude extraer su texto.';
   } else if (ext === '.doc' || ext === '.xls' || ext === '.ppt') nota = 'Es un formato viejo de Office que no sé convertir a texto.';
   await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\n` + (txt ? `Texto extraído en ${txt}\n` : nota ? nota + '\n' : '') +
