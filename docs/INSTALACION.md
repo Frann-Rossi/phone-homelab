@@ -77,6 +77,7 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
 7. (Opcional) **Recordatorios desde este bot:** en el `config.json` del bot de la PC agregá `"reminders_ssh": "<alias SSH del servidor>"` y, si hace falta,
    `"reminders_cmd": "python ~/phonebot/bot.py"` (la ruta del bot en el servidor). Necesita acceso SSH por clave desde la PC al servidor (sección 1.2).
    Así "recordame mañana a las 10 pagar la luz" lo crea el bot del servidor y te avisa por Telegram; el modelo no interviene. Detalle de seguridad en `SEGURIDAD.md`.
+8. (Opcional) **PDF:** para que un PDF recibido se convierta a texto (sin gastar IA) hace falta `pdftotext` (poppler/xpdf). Viene con Git for Windows (`<carpeta de Git>\mingw64\bin\pdftotext.exe`); en Linux, `sudo apt install poppler-utils`. Poné su ruta completa en `"pdftotext"` del `config.json` (el ejemplo ya trae la clave), porque el bot arranca oculto y puede no tener Git en el PATH. Sin esa herramienta el PDF se guarda igual, pero el bot avisa que no pudo extraer el texto (también pasa con PDF escaneados, que son solo imágenes).
 
 ## 6. Alternativa: una PC vieja como servidor (en vez del celular)
 
