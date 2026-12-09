@@ -57,4 +57,14 @@ function officeText(file, tmpBase) {
   finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }
 }
 
-module.exports = { officeText };
+// Texto de un PDF con pdftotext (poppler/xpdf; viene con Git for Windows). Devuelve '' si no hay herramienta,
+// el PDF está dañado o es un escaneo (imágenes sin texto).
+function pdfText(file, exe) {
+  try {
+    const t = cp.execFileSync(exe || 'pdftotext', ['-layout', '-enc', 'UTF-8', file, '-'],
+      { windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 50e6 }).toString('utf8');
+    return t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200000);
+  } catch { return ''; }
+}
+
+module.exports = { officeText, pdfText };

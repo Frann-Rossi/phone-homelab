@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const cp = require('child_process');
-const { officeText } = require('./office.js');
+const { officeText, pdfText } = require('./office.js');
 const { limpio, parseSesiones, formatCuotas, soloGuardar } = require('./util.js');
 
 const DIR = __dirname;
@@ -142,8 +142,10 @@ async function handleFile(f, caption) {
   let attach = '', nota = '';
   if (esImg || TEXT_EXT.includes(ext)) attach = file;
   else if (ext === '.pdf') {
-    attach = file;
-    if (caption) await send('Aviso: los modelos gratuitos suelen no poder leer PDF. Lo guardo igual; si no lo lee, pegame el texto o mandá una captura.');
+    // el texto se extrae siempre (no usa la IA): así después se puede preguntar con cualquier modelo, aunque no lea PDF
+    const texto = pdfText(file, CFG.pdftotext);
+    if (texto) { attach = file.slice(0, -ext.length) + '.txt'; fs.writeFileSync(attach, texto, 'utf8'); nota = ` Del PDF extraje el texto a ${attach} (es lo que se le adjunta).`; }
+    else { attach = file; nota = ' No pude extraer texto del PDF (puede ser un escaneo o faltar pdftotext).'; }
   } else if (OFFICE_EXT.includes(ext)) {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const texto = officeText(file, WORK_BOT);
@@ -154,7 +156,7 @@ async function handleFile(f, caption) {
 
   // sin texto no se llama al modelo (no se gastan tokens): solo se guarda
   if (!caption) {
-    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\nNo usé la IA (no gasté tokens). Cuando quieras algo puntual, preguntame mencionando el nombre del archivo y recién ahí lo consulto.`);
+    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\n${ext === '.pdf' ? (attach.endsWith('.txt') ? 'Texto extraído en ' + attach + '\n' : 'No pude extraer su texto (¿escaneo?).\n') : ''}No usé la IA (no gasté tokens). Cuando quieras algo puntual, preguntame mencionando el nombre del archivo y recién ahí lo consulto.`);
     return;
   }
   if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');

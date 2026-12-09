@@ -74,3 +74,27 @@ test('soloGuardar: textos que solo piden guardar no llaman al modelo; una pregun
   for (const t of ['', undefined, 'guardá esto', 'Guardalo', 'solo guardar', 'guarda este pdf', 'para que lo tengas']) assert.strictEqual(soloGuardar(t), true, String(t));
   for (const t of ['resumime este pdf', '¿qué dice sobre el plazo?', 'guardá esto y haceme un resumen largo con los puntos principales']) assert.strictEqual(soloGuardar(t), false, t);
 });
+
+test('pdfText: extrae el texto de un PDF; sin herramienta o con archivo roto da vacío', (t) => {
+  const { pdfText } = require('../pc/office.js');
+  const cp = require('child_process');
+  try { cp.execFileSync('pdftotext', ['-v'], { stdio: 'ignore' }); } catch (e) { if (e.code === 'ENOENT') return t.skip('no hay pdftotext'); }
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pdf-'));
+  try {
+    const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+      null, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+    const stream = 'BT /F1 12 Tf 10 50 Td (Hola PDF) Tj ET';
+    objs[3] = `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`;
+    let pdf = '%PDF-1.4\n'; const off = [];
+    objs.forEach((o, i) => { off.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
+      `trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+    const ok = path.join(dir, 'a.pdf'), roto = path.join(dir, 'b.pdf');
+    fs.writeFileSync(ok, pdf); fs.writeFileSync(roto, 'no soy un pdf');
+    assert.match(pdfText(ok), /Hola PDF/);
+    assert.strictEqual(pdfText(roto), '');
+    assert.strictEqual(pdfText(ok, 'no-existe-pdftotext'), '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
