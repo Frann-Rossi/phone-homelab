@@ -4,6 +4,10 @@
 # PhoneBox la dispara con "schtasks /run /tn PhoneBox-LimpiarRAM" sin pedir UAC cada vez.
 # EJECUTAR COMO ADMINISTRADOR, una sola vez.
 param([string]$RamMap = (Join-Path $env:USERPROFILE 'tools\RAMMap\RAMMap64.exe'))
+$ErrorActionPreference = 'Stop'          # si algo falla, que se detenga y avise (no diga "creada" sin estarlo)
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw 'Este script hay que ejecutarlo como ADMINISTRADOR: abrir PowerShell con clic derecho > Ejecutar como administrador.'
+}
 if (-not (Test-Path $RamMap)) {
   New-Item -ItemType Directory -Force (Split-Path $RamMap) | Out-Null
   Invoke-WebRequest 'https://download.sysinternals.com/files/RAMMap.zip' -OutFile "$env:TEMP\RAMMap.zip" -UseBasicParsing
