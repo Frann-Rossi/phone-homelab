@@ -93,6 +93,18 @@ test('/cuotas: sin archivo avisa; con archivo muestra el porcentaje', async () =
   try { assert.ok(hay(r2.textos, 'Weekly: 17% usado')); } finally { limpiarDir(r2); }
 });
 
+test('un archivo solo se guarda: no llama al modelo, ni con texto de acompañamiento', async () => {
+  const doc = (caption) => ({ update_id: Math.floor(Math.random() * 1e9), message: { from: { id: OWNER }, chat: { id: OWNER, type: 'private' }, caption,
+    document: { file_id: 'f1', file_name: 'apunte.txt', file_size: 10 } } });
+  const r = await correrBot([doc(undefined), doc('resumime esto por favor')], 2);
+  try {
+    assert.strictEqual(r.textos.filter((t) => !t.startsWith('En cola')).length, 3);   // arranque + 2 confirmaciones, nada más
+    assert.strictEqual(r.textos.filter((t) => t.includes('No usé la IA')).length, 2);
+    assert.ok(hay(r.textos, 'no se usó: mandalo como mensaje aparte'));
+    assert.strictEqual(fs.readdirSync(path.join(r.dir, 'work', 'archivos')).length, 2);
+  } finally { limpiarDir(r); }
+});
+
 test('solo responde al dueño', async () => {
   const r = await correrBot([msg('/estado', 999), boton('no', 999), msg('/estado')], 1);
   try {

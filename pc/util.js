@@ -17,14 +17,6 @@ function parseSesiones(texto) {
   return l;
 }
 
-// ¿El texto que acompaña a un archivo solo pide guardarlo? ("guardá esto", "solo guardalo", "para que lo tengas").
-// En ese caso no se llama al modelo: no hay nada que preguntarle y sería gastar tokens.
-function soloGuardar(texto) {
-  const t = limpio(String(texto || '')).toLowerCase().replace(/_/g, ' ').trim();
-  if (!t) return true;
-  return t.length <= 45 && /^(solo |nomas |no hagas nada |por ahora )?(guard\w*|save|archiv\w*|te lo dejo|para que lo tengas|lo tengas)\b/.test(t);
-}
-
 // Texto de cuotas a partir del JSON que PhoneBox deja en claude-quota.json.
 // `ahora` en ms; el reloj local de la PC decide cómo se muestran las horas.
 function formatCuotas(q, ahora) {
@@ -50,4 +42,4 @@ function formatCuotas(q, ahora) {
   return lineas.join('\n');
 }
 
-module.exports = { limpio, parseSesiones, formatCuotas, soloGuardar };
+module.exports = { limpio, parseSesiones, formatCuotas };

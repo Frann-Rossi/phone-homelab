@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText, pdfText } = require('./office.js');
-const { limpio, parseSesiones, formatCuotas, soloGuardar } = require('./util.js');
+const { limpio, parseSesiones, formatCuotas } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -99,8 +99,6 @@ function runJob(prompt, mode = 'run', attach = '') {
 
 // ---- archivos (imágenes y documentos): se guardan en la carpeta de trabajo y se adjuntan al pedido (--file) ----
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
-// texto plano: se adjunta tal cual
-const TEXT_EXT = ['.txt', '.md', '.csv', '.tsv', '.json', '.xml', '.html', '.htm', '.log', '.yaml', '.yml', '.ini', '.toml', '.cfg', '.sql', '.py', '.js', '.ts', '.java', '.c', '.cpp', '.cs', '.go', '.rs', '.php', '.sh', '.ps1'];
 const OFFICE_EXT = ['.docx', '.xlsx', '.pptx'];              // se extrae el texto a un .txt y se adjunta ese
 // programas y accesos que Windows ejecuta al abrirlos: no se guardan
 const BLOCK_EXT = ['.exe', '.msi', '.dll', '.scr', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.jse', '.wsf', '.wsh', '.hta', '.lnk', '.reg', '.pif', '.msc', '.cpl', '.jar', '.apk'];
@@ -114,7 +112,6 @@ function fileOf(msg) {
 }
 
 async function handleFile(f, caption) {
-  if (soloGuardar(caption)) caption = '';          // "guardá esto" = solo guardar, sin gastar tokens
   if (await ocupado('Estoy ocupado con otro pedido. Usá /parar para cancelarlo.')) return;
   const esImg = f.kind === 'img';
   if (f.size && f.size > 20e6) { await send('El archivo es demasiado grande (máximo 20 MB).'); return; }
@@ -134,38 +131,27 @@ async function handleFile(f, caption) {
     // nombre seguro: sin acentos, espacios ni símbolos (la ruta viaja por la línea de comandos de Windows y los espacios la cortan)
     const base = esImg ? 'foto' : (limpio(path.basename(f.name || 'archivo', path.extname(f.name || ''))).slice(0, 60) || 'archivo');
     file = path.join(dir, `${base}-${sello}${ext}`);
+    for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${base}-${sello}-${n}${ext}`);   // mismo nombre en el mismo segundo: no se pisan
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
   } catch (e) { log('archivo error:', e.message); await send('No pude descargar el archivo.'); return; }
   log(esImg ? 'imagen' : 'archivo', 'recibido:', ext || '(sin extensión)', fs.statSync(file).size, 'bytes');
 
-  // qué se le adjunta a OpenCode y qué se le explica
-  let attach = '', nota = '';
-  if (esImg || TEXT_EXT.includes(ext)) attach = file;
-  else if (ext === '.pdf') {
-    // el texto se extrae siempre (no usa la IA): así después se puede preguntar con cualquier modelo, aunque no lea PDF
+  // Un archivo NUNCA llama al modelo: solo se guarda (y se extrae su texto, que no usa IA). Para preguntar por él, se escribe aparte.
+  let txt = '', nota = '';
+  if (ext === '.pdf') {
+    // el texto se extrae siempre: así después se puede preguntar con cualquier modelo, aunque no lea PDF
     const texto = pdfText(file, CFG.pdftotext);
-    if (texto) { attach = file.slice(0, -ext.length) + '.txt'; fs.writeFileSync(attach, texto, 'utf8'); nota = ` Del PDF extraje el texto a ${attach} (es lo que se le adjunta).`; }
-    else { attach = file; nota = ' No pude extraer texto del PDF (puede ser un escaneo o faltar pdftotext).'; }
+    if (texto) txt = file.slice(0, -ext.length) + '.txt', fs.writeFileSync(txt, texto, 'utf8');
+    else nota = 'No pude extraer su texto (¿escaneo?).';
   } else if (OFFICE_EXT.includes(ext)) {
     fs.mkdirSync(WORK_BOT, { recursive: true });
     const texto = officeText(file, WORK_BOT);
-    if (texto) { attach = file.slice(0, -ext.length) + '.txt'; fs.writeFileSync(attach, texto, 'utf8'); nota = ` Del archivo extraje el texto a ${attach} (es lo que se le adjunta).`; }
-    else nota = ' No pude extraer el texto de ese archivo.';
-  } else if (ext === '.doc' || ext === '.xls' || ext === '.ppt') nota = ' Es un formato viejo de Office que no sé convertir a texto.';
-  else nota = ' No es un tipo que pueda adjuntar directamente.';
-
-  // sin texto no se llama al modelo (no se gastan tokens): solo se guarda
-  if (!caption) {
-    await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\n${ext === '.pdf' ? (attach.endsWith('.txt') ? 'Texto extraído en ' + attach + '\n' : 'No pude extraer su texto (¿escaneo?).\n') : ''}No usé la IA (no gasté tokens). Cuando quieras algo puntual, preguntame mencionando el nombre del archivo y recién ahí lo consulto.`);
-    return;
-  }
-  if (esImg && (!state.model || /big-pickle/.test(state.model))) await send('Aviso: el modelo actual no ve imágenes. Si no la entiende, elegí otro con /modelo (por ejemplo deepseek o mimo).');
-
-  const que = esImg ? 'La imagen original' : 'El archivo original';
-  const pedido = caption +
-    `\n\n(${que} quedó guardado en ${file}.${nota} Si el pedido es guardar u organizar contenido, copiá también ese archivo junto al resultado.)`;
-  await handleMessage(pedido, attach);
-  await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}`);
+    if (texto) txt = file.slice(0, -ext.length) + '.txt', fs.writeFileSync(txt, texto, 'utf8');
+    else nota = 'No pude extraer su texto.';
+  } else if (ext === '.doc' || ext === '.xls' || ext === '.ppt') nota = 'Es un formato viejo de Office que no sé convertir a texto.';
+  await send(`${esImg ? 'Imagen' : 'Archivo'} guardado en ${file}\n` + (txt ? `Texto extraído en ${txt}\n` : nota ? nota + '\n' : '') +
+    'No usé la IA (no gasté tokens). Cuando quieras algo puntual, preguntame mencionando el nombre del archivo y recién ahí lo consulto.' +
+    (caption ? '\n(El texto que mandaste con el archivo no se usó: mandalo como mensaje aparte.)' : ''));
 }
 
 // ---- recordatorios: no los resuelve el modelo, se los pasa al bot del celular (que los guarda y avisa a la hora) ----
