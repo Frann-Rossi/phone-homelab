@@ -93,6 +93,13 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
    Así "recordame mañana a las 10 pagar la luz" lo crea el bot del servidor y te avisa por Telegram; el modelo no interviene. Detalle de seguridad en `SEGURIDAD.md`.
 8. (Opcional) **PDF:** para que un PDF recibido se convierta a texto (sin gastar IA) hace falta `pdftotext` (poppler/xpdf). Viene con Git for Windows (`<carpeta de Git>\mingw64\bin\pdftotext.exe`); en Linux, `sudo apt install poppler-utils`. Poné su ruta completa en `"pdftotext"` del `config.json` (el ejemplo ya trae la clave), porque el bot arranca oculto y puede no tener Git en el PATH. Sin esa herramienta el PDF se guarda igual, pero el bot avisa que no pudo extraer el texto (también pasa con PDF escaneados, que son solo imágenes).
 
+9. (Opcional) **Aviso si el bot del celular se cae.** Si ya configuraste `reminders_ssh` (paso 7), el bot de la PC lo vigila solo, sin nada más:
+   cada 5 minutos le pregunta al celular por SSH cuándo fue el último "latido" (el bot del celular escribe la hora en `~/j6bot/heartbeat` cada 15 segundos). Si hay **dos fallas seguidas**
+   te escribe por Telegram con el motivo (el bot se detuvo, Android cerró Termux o no llega al celular) y, cuando vuelve, te avisa que volvió.
+   Se ajusta en el `config.json` del bot de la PC: `"watch_phone_min"` (cada cuántos minutos; `0` = no vigilar), `"watch_stale_sec"` (latido más viejo que esto = caído; 180 por defecto) y
+   `"watch_heartbeat"` (archivo de latido en el celular).
+   > **Límite:** solo vigila mientras la PC está encendida. El celular no puede avisar su propia caída, así que con la PC apagada no hay aviso.
+
 ## 6. Alternativa: una PC vieja como servidor (en vez del celular)
 
 > **⚠ Qué está probado y qué no.** El **bot** corre en Windows y en Linux: se probó en Windows 11 (estado, RAM, disco, ping, instancia única, 52 tests) y los tests

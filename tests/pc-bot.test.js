@@ -14,7 +14,7 @@ const msg = (text, from = OWNER) => ({ update_id: Math.floor(Math.random() * 1e9
 const boton = (data, from = OWNER) => ({ update_id: Math.floor(Math.random() * 1e9), callback_query: { id: 'cb', from: { id: from }, message: { chat: { id: from }, message_id: 7 }, data } });
 
 // Ejecuta el bot con esas actualizaciones y devuelve lo que envió (textos de sendMessage y el resto de llamadas).
-async function correrBot(updates, esperados, preparar = () => {}, envExtra = {}) {
+async function correrBot(updates, esperados, preparar = () => {}, envExtra = {}, cfgExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pcbot-'));
   try {
     for (const f of ['bot.js', 'office.js', 'util.js']) fs.copyFileSync(path.join(ROOT, 'pc', f), path.join(dir, f));
@@ -23,7 +23,7 @@ async function correrBot(updates, esperados, preparar = () => {}, envExtra = {})
     preparar(path.join(dir, 'work'));
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
       owner_id: OWNER, workdir: path.join(dir, 'work'), model: '', timeout_sec: 5,
-      lock_port: 41000 + Math.floor(Math.random() * 8000), pwsh: 'no-existe', clean_days: 30 }));
+      lock_port: 41000 + Math.floor(Math.random() * 8000), pwsh: 'no-existe', clean_days: 30, ...cfgExtra }));
     fs.writeFileSync(path.join(dir, 'updates.json'), JSON.stringify(updates));
     const out = path.join(dir, 'out.jsonl');
     fs.writeFileSync(out, '');
@@ -103,6 +103,27 @@ test('un archivo solo se guarda: no llama al modelo, ni con texto de acompañami
     assert.ok(hay(r.textos, 'no se usó: mandalo como mensaje aparte'));
     assert.strictEqual(fs.readdirSync(path.join(r.dir, 'work', 'archivos')).length, 2);
   } finally { limpiarDir(r); }
+});
+
+test('vigilancia del celular: avisa cuando deja de dar señales (a la 2.ª falla) y cuando vuelve', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sshfake-'));
+  const lista = path.join(dir, 'ssh.json');
+  // 2 comprobaciones con el latido viejo (500 s) y después bien (5 s)
+  fs.writeFileSync(lista, JSON.stringify([{ out: '500' }, { out: '500' }, { out: '500' }, { out: '5' }]));
+  const r = await correrBot([], 2, () => {}, { FAKE_SSH: lista }, { reminders_ssh: 'celular', watch_phone_min: 0.01, watch_stale_sec: 180 });
+  try {
+    assert.ok(hay(r.textos, 'no da señales hace 8 min'), 'avisa la caída');
+    assert.ok(hay(r.textos, 'volvió a dar señales'), 'avisa que volvió');
+    assert.strictEqual(r.textos.filter((t) => t.includes('no da señales')).length, 1, 'el aviso de caída es uno solo');
+  } finally { limpiarDir(r); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('vigilancia del celular: con Termux cerrado (conexión rechazada) lo dice', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sshfake-'));
+  const lista = path.join(dir, 'ssh.json');
+  fs.writeFileSync(lista, JSON.stringify([{ err: 'ssh: connect to host 192.168.0.143 port 8022: Connection refused' }]));
+  const r = await correrBot([], 1, () => {}, { FAKE_SSH: lista }, { reminders_ssh: 'celular', watch_phone_min: 0.01 });
+  try { assert.ok(hay(r.textos, 'Android cerró Termux')); } finally { limpiarDir(r); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('solo responde al dueño', async () => {

@@ -167,6 +167,9 @@ class RecordarDesdeAfuera(unittest.TestCase):
         p2 = mock.patch.object(bot, "REM_LOG", os.path.join(self.dir, "r.log"))
         p2.start()
         self.addCleanup(p2.stop)
+        p3 = mock.patch.object(bot, "HEARTBEAT", os.path.join(self.dir, "heartbeat"))
+        p3.start()
+        self.addCleanup(p3.stop)
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def _corre(self, frase):
@@ -215,6 +218,9 @@ class Recordatorios(unittest.TestCase):
         p2 = mock.patch.object(bot, "REM_LOG", os.path.join(self.dir, "r.log"))
         p2.start()
         self.addCleanup(p2.stop)
+        p3 = mock.patch.object(bot, "HEARTBEAT", os.path.join(self.dir, "heartbeat"))
+        p3.start()
+        self.addCleanup(p3.stop)
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.enviados = []
 
@@ -278,6 +284,12 @@ class Recordatorios(unittest.TestCase):
         bot.crear_recordatorio("en 6m segundo")       # vuelve a ser el #1
         log = self._historial()
         self.assertIn("\u00absegundo\u00bb", log)
+
+    def test_el_ciclo_escribe_el_latido(self):
+        # el bot de la PC lee este archivo por SSH para saber si el bot del celular sigue vivo
+        self._corre_un_ciclo(lambda m, **p: None)
+        with open(bot.HEARTBEAT) as f:
+            self.assertLess(abs(time.time() - float(f.read())), 5)
 
     def test_archivo_inexistente_es_lista_vacia(self):
         self.assertEqual(bot.rem_load(), [])

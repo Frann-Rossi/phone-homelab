@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText, pdfText } = require('./office.js');
-const { limpio, parseSesiones, formatCuotas } = require('./util.js');
+const { limpio, parseSesiones, formatCuotas, estadoCelular, vigilancia } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -165,11 +165,15 @@ async function handleFile(f, caption) {
 // Requiere en config.json: "reminders_ssh" (alias SSH del celular) y opcionalmente "reminders_cmd". La frase viaja por stdin, nunca por la línea de comandos.
 const RECORD_RE = /\b(recordame|recordarme|recuerdame|recordatorios?|avisame|agendame)\b/i;
 const sinAcentos = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+// el ssh de Windows si existe (el de Git no siempre ve la clave); si no, el del PATH
+function sshExe() {
+  const winSsh = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe');
+  return fs.existsSync(winSsh) ? winSsh : 'ssh';
+}
 async function recordatorioCelular(text) {   // true si lo atendió
   if (!CFG.reminders_ssh || !RECORD_RE.test(sinAcentos(text))) return false;
   const r = await new Promise((resolve) => {
-    const winSsh = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe');
-    const child = cp.execFile(fs.existsSync(winSsh) ? winSsh : 'ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', CFG.reminders_ssh, CFG.reminders_cmd || 'python ~/j6bot/bot.py', '--recordar'],
+    const child = cp.execFile(sshExe(), ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', CFG.reminders_ssh, CFG.reminders_cmd || 'python ~/j6bot/bot.py', '--recordar'],
       { timeout: 20000, windowsHide: true }, (err, out, errout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(out).trim(), err: String(errout).trim() }));
     child.stdin.on('error', () => {});
     child.stdin.end(text);
@@ -180,6 +184,37 @@ async function recordatorioCelular(text) {   // true si lo atendió
   log('recordatorio error:', r.err.slice(0, 200));
   await send('No pude hablar con el celular para crear el recordatorio (¿está encendido y en la red?). No se creó nada.');
   return true;
+}
+
+// ---- vigilancia del bot del celular: si deja de dar señales, avisa por Telegram (y avisa cuando vuelve) ----
+// Solo vigila mientras esta PC está encendida (el celular no puede avisar su propia caída). Usa "reminders_ssh" de este config.json.
+// Opcionales: "watch_phone_min" (cada cuántos minutos comprueba; por defecto 5; 0 = no vigilar), "watch_stale_sec" (latido más viejo que
+// esto = caído; por defecto 180) y "watch_heartbeat" (archivo de latido en el celular; por defecto ~/j6bot/heartbeat).
+function consultarCelular() {
+  const hb = CFG.watch_heartbeat || '~/j6bot/heartbeat';
+  const remoto = 'F=' + hb + '; [ -s $F ] || { echo NOFILE; exit 0; }; echo $(( $(date +%s) - $(cut -d. -f1 $F) ))';
+  return new Promise((resolve) => {
+    cp.execFile(sshExe(), ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', CFG.reminders_ssh, remoto],
+      { timeout: 25000, windowsHide: true }, (err, out, errout) => resolve({ out: String(out), err: String(errout) || (err && err.killed ? 'timed out' : '') }));
+  });
+}
+let celular = { fallas: 0, avisado: false };
+async function vigilarCelular() {
+  const c = await consultarCelular();
+  const r = estadoCelular(c.out, c.err, Number(CFG.watch_stale_sec) || 180);
+  if (r.sinDato) log('celular: el bot no tiene archivo de latido todavía (versión vieja), no se vigila');
+  const v = vigilancia(celular, r);
+  celular = v.estado;
+  if (!r.ok) log('celular: falla', celular.fallas, '-', r.motivo);
+  if (v.aviso) log('celular: aviso', v.aviso);
+  if (v.aviso === 'caida') await send('⚠️ ' + r.motivo + '\nSigo comprobando y te aviso cuando vuelva.');
+  else if (v.aviso === 'vuelta') await send('✅ El bot del celular volvió a dar señales.');
+}
+function iniciarVigilancia() {
+  const min = CFG.watch_phone_min === undefined ? 5 : Number(CFG.watch_phone_min);
+  if (!CFG.reminders_ssh || !(min > 0)) return;
+  setInterval(() => vigilarCelular().catch((e) => log('vigilancia error:', e.message)), min * 60000);
+  log('vigilando el bot del celular cada', min, 'min');
 }
 
 async function handleMessage(text, attach = '') {
@@ -457,6 +492,7 @@ async function main() {
       { command: 'modelo', description: 'Ver o cambiar el modelo' },
       { command: 'ayuda', description: 'Ayuda' }] });
   } catch (e) { log('setMyCommands error:', e.message); }
+  iniciarVigilancia();
   send('PC encendida. Escribime un pedido para OpenCode.').catch(() => {});
 
   let offset = 0;

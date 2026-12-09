@@ -379,6 +379,7 @@ class _RemLock:
 
 REM_LOCK = _RemLock()
 REM_MAX = 50
+HEARTBEAT = os.path.join(DIR, "heartbeat")      # la hora de la ultima vez que el bot dio senales: el bot de la PC la consulta por SSH
 REM_LOG = os.path.join(DIR, "recordatorios.log")
 
 
@@ -853,8 +854,18 @@ def _enviar_vencidos(now):
         log("recordatorio #%s enviado" % r["id"])
 
 
+def latido():
+    """Marca que el bot sigue vivo (cada 15 s). Si esto deja de actualizarse, el bot de la PC avisa por Telegram."""
+    try:
+        with open(HEARTBEAT, "w") as f:
+            f.write("%.0f" % time.time())
+    except OSError:
+        pass
+
+
 def reminders_loop():
     while True:
+        latido()
         try:
             now = time.time()
             _enviar_previos(now)

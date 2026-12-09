@@ -13,3 +13,4 @@ __pycache__/
 recordatorios.json
 recordatorios.log
 *.lock
+heartbeat

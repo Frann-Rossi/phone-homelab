@@ -42,4 +42,29 @@ function formatCuotas(q, ahora) {
   return lineas.join('\n');
 }
 
-module.exports = { limpio, parseSesiones, formatCuotas };
+// Vigilancia del bot del celular. El celular anota la hora de su último latido en un archivo; la PC le pregunta por SSH
+// "cuántos segundos pasaron desde ese latido" (con el reloj del propio celular, así no importa la hora de la PC).
+// out = lo que imprimió el comando remoto; err = lo que dijo ssh si falló. Devuelve { ok, motivo, sinDato }.
+function estadoCelular(out, err, staleSec = 180) {
+  out = String(out || '').trim(); err = String(err || '').trim();
+  if (out === 'NOFILE') return { ok: true, sinDato: true };                       // bot sin latido (versión vieja): no se puede juzgar
+  if (/^\d+$/.test(out)) {
+    const seg = Number(out);
+    if (seg <= staleSec) return { ok: true };
+    return { ok: false, motivo: 'El bot del celular no da señales hace ' + Math.round(seg / 60) + ' min (Termux sigue abierto, pero el bot se detuvo).' };
+  }
+  if (/connection refused/i.test(err)) return { ok: false, motivo: 'El celular responde, pero el SSH de Termux está caído: Android cerró Termux. Abrí Termux en el celular y se levanta solo.' };
+  if (/timed out|no route to host|network is unreachable|could not resolve|ETIMEDOUT/i.test(err) || err === '') return { ok: false, motivo: 'No llego al celular (¿apagado, sin Wi-Fi o con otra IP?).' };
+  return { ok: false, motivo: 'No pude comprobar el celular: ' + err.slice(0, 150) };
+}
+
+// Decide cuándo avisar: recién a la 2.ª falla seguida (una sola puede ser la PC recién despertada) y una sola vez,
+// y cuando vuelve a estar bien, avisa que volvió. prev = { fallas, avisado }.
+function vigilancia(prev, r) {
+  if (r.ok) return { estado: { fallas: 0, avisado: false }, aviso: prev.avisado ? 'vuelta' : null };
+  const fallas = prev.fallas + 1;
+  const avisar = fallas >= 2 && !prev.avisado;
+  return { estado: { fallas, avisado: prev.avisado || avisar }, aviso: avisar ? 'caida' : null };
+}
+
+module.exports = { limpio, parseSesiones, formatCuotas, estadoCelular, vigilancia };

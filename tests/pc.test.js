@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio, parseSesiones, formatCuotas } = require('../pc/util.js');
+const { limpio, parseSesiones, formatCuotas, estadoCelular, vigilancia } = require('../pc/util.js');
 
 test('formatCuotas: porcentaje, barra y renovación; sin datos da null', () => {
   const ahora = Date.now();
@@ -83,4 +83,24 @@ test('pdfText: extrae el texto de un PDF; sin herramienta o con archivo roto da 
     assert.strictEqual(pdfText(roto), '');
     assert.strictEqual(pdfText(ok, 'no-existe-pdftotext'), '');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('estadoCelular: latido reciente = bien; viejo, sin SSH o sin red = caída con el motivo', () => {
+  assert.deepStrictEqual(estadoCelular('12\n', ''), { ok: true });
+  assert.deepStrictEqual(estadoCelular('180', ''), { ok: true });                       // justo en el límite
+  assert.match(estadoCelular('500', '').motivo, /no da señales hace 8 min/);
+  assert.match(estadoCelular('', 'ssh: connect to host 192.168.0.143 port 8022: Connection refused').motivo, /Android cerró Termux/);
+  assert.match(estadoCelular('', 'ssh: connect to host x port 8022: Connection timed out').motivo, /No llego al celular/);
+  assert.match(estadoCelular('', '').motivo, /No llego al celular/);                    // timeout: sin salida ni error
+  assert.match(estadoCelular('', 'Permission denied (publickey).').motivo, /No pude comprobar/);
+  assert.deepStrictEqual(estadoCelular('NOFILE', ''), { ok: true, sinDato: true });      // bot viejo sin latido: no se alarma
+  assert.strictEqual(estadoCelular('100', '', 60).ok, false);                            // límite configurable
+});
+
+test('vigilancia: avisa a la 2.ª falla seguida, una sola vez, y avisa cuando vuelve', () => {
+  const mal = { ok: false, motivo: 'x' }, bien = { ok: true };
+  let e = { fallas: 0, avisado: false }, avisos = [];
+  for (const r of [mal, bien, mal, mal, mal, mal, bien, bien, mal]) { const s = vigilancia(e, r); e = s.estado; avisos.push(s.aviso); }
+  // mal(1) bien(reinicia) mal(1) mal(2: AVISA) mal mal bien(VUELVE) bien mal(1)
+  assert.deepStrictEqual(avisos, [null, null, null, 'caida', null, null, 'vuelta', null, null]);
 });

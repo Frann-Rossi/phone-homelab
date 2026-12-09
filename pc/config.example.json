@@ -8,5 +8,6 @@
   "clean_days": 30,
   "pdftotext": "C:\\Program Files\\Git\\mingw64\\bin\\pdftotext.exe",
   "reminders_ssh": "alias-ssh-del-celular",
+  "watch_phone_min": 5,
   "reminders_cmd": "python ~/phonebot/bot.py"
 }
