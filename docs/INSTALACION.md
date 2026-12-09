@@ -59,6 +59,11 @@ Revisá la lista: es específica de ese modelo y de esa versión de Android.
    (guardar la huella **sin dos puntos y en minúsculas** en `pc_cert_sha256`).
 5. En el widget `shortcuts` del panel, usar `options.ids` para mostrar solo los atajos que querés ver; los `bot-*` quedan ocultos pero activos.
 
+> **Dos trampas del panel de atajos:**
+> - Un atajo **nuevo** no aparece solo en el widget: si `options.ids` tiene una lista, solo se muestran los que están en ella (vacía = todos). Hay que tildarlo en el widget.
+> - Si un atajo apunta a un archivo `.cmd`, PhoneBox muestra el icono genérico de ese tipo de archivo (una ventanita casi vacía) **encima** del emoji. Se arregla subiendo una imagen propia al atajo
+>   (Ajustes → Shortcuts → *Custom icon*; PNG, WEBP o SVG). En `phonebox/icons/` hay dos SVG de ejemplo.
+
 ## 3. Bot de Telegram del celular
 1. En **@BotFather**: `/newbot`. Copiar el token. Hablarle al bot una vez (`/start`) y obtener tu **ID numérico**.
 2. Copiar `phone/bot.py` y `phone/run.sh` a `~/phonebot/`. Crear `~/phonebot/config.json` a partir de `phone/config.example.json`
