@@ -45,6 +45,14 @@ function formatStats(s) {
   return l.join('\n');
 }
 
+// Línea con la fecha y la hora locales que se antepone a cada pedido: OpenCode le da al modelo solo la fecha, sin la hora,
+// y sin esto puede decir "hoy a las 13:00" cuando ya son las 17:00.
+function lineaHora(d) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  return '[Ahora: ' + dias[d.getDay()] + ' ' + p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ' (hora local)]';
+}
+
 // Vigilancia del bot del celular. El celular anota la hora de su último latido en un archivo; la PC le pregunta por SSH
 // "cuántos segundos pasaron desde ese latido" (con el reloj del propio celular, así no importa la hora de la PC).
 // out = lo que imprimió el comando remoto; err = lo que dijo ssh si falló. Devuelve { ok, motivo, sinDato }.
@@ -70,4 +78,4 @@ function vigilancia(prev, r) {
   return { estado: { fallas, avisado: prev.avisado || avisar }, aviso: avisar ? 'caida' : null };
 }
 
-module.exports = { limpio, parseSesiones, parseStats, formatStats, estadoCelular, vigilancia };
+module.exports = { limpio, parseSesiones, parseStats, formatStats, lineaHora, estadoCelular, vigilancia };

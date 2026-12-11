@@ -6,7 +6,7 @@ const path = require('path');
 const net = require('net');
 const cp = require('child_process');
 const { officeText, pdfText } = require('./office.js');
-const { limpio, parseSesiones, parseStats, formatStats, estadoCelular, vigilancia } = require('./util.js');
+const { limpio, parseSesiones, parseStats, formatStats, lineaHora, estadoCelular, vigilancia } = require('./util.js');
 
 const DIR = __dirname;
 const TOKEN = fs.readFileSync(path.join(DIR, 'token'), 'utf8').trim();
@@ -224,7 +224,7 @@ async function handleMessage(text, attach = '') {
   api('sendChatAction', { chat_id: CFG.owner_id, action: 'typing' }).catch(() => {});
   log('pedido:', text.length, 'caracteres');
   const t0 = Date.now();
-  const { texto, err, status } = await runJob(text, 'run', attach);
+  const { texto, err, status } = await runJob(lineaHora(new Date()) + '\n' + text, 'run', attach);   // el modelo no sabe la hora: se la damos
   clearInterval(typing);
   const seg = Math.round((Date.now() - t0) / 1000);
   log('listo:', status || '-', seg + 's', 'salida', texto.length);

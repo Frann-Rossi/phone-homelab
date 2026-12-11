@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { limpio, parseSesiones, parseStats, formatStats, estadoCelular, vigilancia } = require('../pc/util.js');
+const { limpio, parseSesiones, parseStats, formatStats, lineaHora, estadoCelular, vigilancia } = require('../pc/util.js');
 
 test('parseStats/formatStats: hoy, 7 días, total y modelos; sin datos da null', () => {
   const t0 = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
@@ -109,4 +109,9 @@ test('vigilancia: avisa a la 2.ª falla seguida, una sola vez, y avisa cuando vu
   for (const r of [mal, bien, mal, mal, mal, mal, bien, bien, mal]) { const s = vigilancia(e, r); e = s.estado; avisos.push(s.aviso); }
   // mal(1) bien(reinicia) mal(1) mal(2: AVISA) mal mal bien(VUELVE) bien mal(1)
   assert.deepStrictEqual(avisos, [null, null, null, 'caida', null, null, 'vuelta', null, null]);
+});
+
+test('lineaHora: día de la semana, fecha y hora locales con ceros', () => {
+  assert.strictEqual(lineaHora(new Date(2026, 11, 10, 17, 2)), '[Ahora: jueves 10/12/2026 17:02 (hora local)]');
+  assert.strictEqual(lineaHora(new Date(2027, 0, 3, 9, 5)), '[Ahora: domingo 03/01/2027 09:05 (hora local)]');
 });
